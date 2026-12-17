@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }} / Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ["22.18.0", "24"]
+    steps:
+      - name: Disable autocrlf before checkout
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Verify zero runtime dependencies & hygiene
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            if (pkg.dependencies && Object.keys(pkg.dependencies).length > 0) {
+              throw new Error("dependencies must be empty (0 runtime deps)");
+            }
+            if (pkg.devDependencies && Object.keys(pkg.devDependencies).length > 0) {
+              throw new Error("devDependencies must be empty (0 dev deps)");
+            }
+            const walk = (d, out = []) => {
+              if (!fs.existsSync(d)) return out;
+              for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+                if (e.name === "node_modules" || e.name === ".git" || e.name === "dist") continue;
+                const full = path.join(d, e.name);
+                if (e.isDirectory()) walk(full, out);
+                else out.push(full);
+              }
+              return out;
+            };
+            const files = [
+              ...walk("src"), ...walk("tests"), ...walk("scripts"), ...walk("docs"), ...walk(".github"),
+              "package.json", "tsconfig.json", "README.md", "LICENSE", ".gitattributes",
+            ].filter((f) => fs.existsSync(f));
+            for (const f of files) {
+              const b = fs.readFileSync(f);
+              if (b.length >= 3 && b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) throw new Error(`UTF-8 BOM in ${f}`);
+              if (b.includes(13)) throw new Error(`CRLF in ${f}`);
+            }
+            if (!fs.existsSync("docs/PLAYBOOK.md")) throw new Error("docs/PLAYBOOK.md is missing");
+            if (fs.readFileSync("scripts/build.mjs", "utf8").includes("--minify-identifiers")) {
+              throw new Error("scripts/build.mjs must keep --minify-identifiers OFF");
+            }
+            let prodLines = 0, nonWsBytes = 0, over240 = 0, maxCodeLineLen = 0;
+            for (const f of walk("src").filter((p) => p.endsWith(".ts"))) {
+              const base = path.basename(f);
+              const txt = fs.readFileSync(f, "utf8");
+              nonWsBytes += Buffer.byteLength(txt.replace(/\s+/g, ""), "utf8");
+              const lines = txt.length ? txt.replace(/\n$/, "").split("\n") : [];
+              prodLines += lines.length;
+              if (base === "ui-assets.ts") continue;
+              for (const ln of lines) {
+                if (base === "charter.ts" && /^\s*export\s+const\s+\w+_(?:CHARTER|HINT)\b/.test(ln)) continue;
+                if (base === "store.ts" && /^\s*"CREATE /.test(ln)) continue;
+                if (ln.length > 240) over240 += 1;
+                if (ln.length > maxCodeLineLen) maxCodeLineLen = ln.length;
+              }
+            }
+            console.log(`prod_loc=${prodLines} non_ws=${nonWsBytes}B over240=${over240} max_line=${maxCodeLineLen}c checked_files=${files.length}`);
+            if (nonWsBytes > 219000) throw new Error(`non-ws src/*.ts ${nonWsBytes}B exceeds 219000B budget`);
+            if (prodLines > 3560) throw new Error(`prod LOC ${prodLines} exceeds 3560 budget`);
+            if (over240 > 64) throw new Error(`code lines >240c count ${over240} exceeds 64 budget`);
+            if (maxCodeLineLen > 1739) throw new Error(`maxCodeLineLen ${maxCodeLineLen}c exceeds 1739c budget`);
+          '
+      - name: Install devDependencies (if any)
+        shell: bash
+        run: |
+          if node -e 'const p=JSON.parse(require("fs").readFileSync("package.json","utf8")); process.exit(p.devDependencies && Object.keys(p.devDependencies).length ? 0 : 1);'; then
+            npm install --no-audit --no-fund
+          fi
+      - name: Typecheck & syntax check
+        shell: bash
+        run: npm run typecheck
+      - name: Build single ESM bundle & verify size budget
+        shell: bash
+        run: |
+          npm run build
+          node -e '
+            const fs = require("node:fs");
+            const size = fs.statSync("dist/index.js").size;
+            const tuiSize = fs.statSync("dist/tui.js").size;
+            console.log(`dist/index.js=${size}B dist/tui.js=${tuiSize}B`);
+            if (size > 174000) throw new Error(`dist/index.js ${size}B exceeds 174000B budget`);
+            if (tuiSize > 12288) throw new Error(`dist/tui.js ${tuiSize}B exceeds 12288B budget`);
+          '
+      - name: Check test file syntax
+        shell: bash
+        run: |
+          for f in tests/*.test.mjs tests/helpers/*.mjs scripts/*.mjs; do
+            [ -f "$f" ] && node --check "$f"
+          done
+      - name: Run unit & integration tests (Node)
+        run: npm test
+      - name: Verify bundle loads under Bun
+        shell: bash
+        run: |
+          bun -e 'import p from "./dist/index.js"; if (!p || p.id !== "opencode-ultraswarm" || typeof p.setup !== "function") throw new Error("invalid bundle export"); console.log("bun-import-ok", p.id);'

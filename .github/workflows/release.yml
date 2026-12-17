@@ -1,0 +1,116 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build, Verify & Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Verify tag matches package.json version and zero dependencies
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const expected = `v${pkg.version}`;
+            if (expected !== process.env.GITHUB_REF_NAME) {
+              throw new Error(`Tag ${process.env.GITHUB_REF_NAME} does not match package.json ${expected}`);
+            }
+            if (pkg.dependencies && Object.keys(pkg.dependencies).length > 0) {
+              throw new Error("dependencies must be empty (0 runtime deps)");
+            }
+            if (pkg.devDependencies && Object.keys(pkg.devDependencies).length > 0) {
+              throw new Error("devDependencies must be empty (0 dev deps)");
+            }
+            console.log(`version-ok ${expected} deps=0`);
+          '
+      - name: Run typecheck, build, and Node tests
+        run: npm run check
+      - name: Run Bun tests (sequential)
+        run: bun test tests/
+      - name: Pack tarball, verify 5 files, and generate SHA256SUMS.txt
+        id: pack
+        run: |
+          PACK_JSON="$(npm pack --json)"
+          TGZ="$(node -e '
+            const raw = JSON.parse(process.argv[1]);
+            const entry = Array.isArray(raw) ? raw[0] : Object.values(raw)[0];
+            const files = (entry?.files || []).map((f) => f.path).sort();
+            const expected = ["LICENSE", "README.md", "dist/index.js", "dist/tui.js", "package.json"];
+            if (files.length !== 5 || JSON.stringify(files) !== JSON.stringify(expected)) {
+              throw new Error(`Unexpected npm pack file list: ${JSON.stringify(files)}`);
+            }
+            if (!entry?.filename) throw new Error("Missing tarball filename");
+            process.stdout.write(entry.filename);
+          ' "$PACK_JSON")"
+          test -f "$TGZ"
+          sha256sum "$TGZ" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          echo "tgz=$TGZ" >> "$GITHUB_OUTPUT"
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TGZ: ${{ steps.pack.outputs.tgz }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$TGZ" SHA256SUMS.txt --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+
+  publish-npm:
+    name: Publish to npm
+    needs: release
+    if: vars.ENABLE_NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Verify tag matches package.json version and zero dependencies
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const expected = `v${pkg.version}`;
+            if (expected !== process.env.GITHUB_REF_NAME) {
+              throw new Error(`Tag ${process.env.GITHUB_REF_NAME} does not match package.json ${expected}`);
+            }
+            if (Object.keys(pkg.dependencies || {}).length || Object.keys(pkg.devDependencies || {}).length) {
+              throw new Error("runtime/dev dependencies must be empty");
+            }
+          '
+      - name: Build and verify packed files
+        run: |
+          npm run build
+          PACK_JSON="$(npm pack --dry-run --json)"
+          node -e '
+            const raw = JSON.parse(process.argv[1]);
+            const entry = Array.isArray(raw) ? raw[0] : Object.values(raw)[0];
+            const files = (entry?.files || []).map((f) => f.path).sort();
+            const expected = ["LICENSE", "README.md", "dist/index.js", "dist/tui.js", "package.json"];
+            if (files.length !== 5 || JSON.stringify(files) !== JSON.stringify(expected)) {
+              throw new Error(`Unexpected npm pack file list: ${JSON.stringify(files)}`);
+            }
+          ' "$PACK_JSON"
+      - name: Publish package with provenance
+        run: npm publish --provenance --access public

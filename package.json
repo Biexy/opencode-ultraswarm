@@ -1,0 +1,42 @@
+{
+  "name": "opencode-ultraswarm",
+  "version": "0.3.0",
+  "description": "Lean, zero-dependency OpenCode v2 multi-agent swarm orchestration plugin with SQLite board, non-blocking wakeups, file leases, and opt-in git worktrees.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Biexy/opencode-ultraswarm.git"
+  },
+  "homepage": "https://github.com/Biexy/opencode-ultraswarm#readme",
+  "bugs": {
+    "url": "https://github.com/Biexy/opencode-ultraswarm/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "swarm",
+    "multi-agent",
+    "ai-agents"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js",
+    "./server": "./dist/index.js",
+    "./tui": { "import": "./dist/tui.js" },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs && npm run build:tui",
+    "build:tui": "bun build src/tui.ts --outfile dist/tui.js --target=node --format=esm --minify-syntax --external=@opentui/core --external=@opentui/solid --external=solid-js",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "typecheck": "node scripts/build.mjs --check",
+    "check": "npm run typecheck && npm run build && npm test"
+  }
+}

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+*.tgz
+*.log
+*.tmp
+*.pem
+*.key
+.DS_Store
+Thumbs.db
