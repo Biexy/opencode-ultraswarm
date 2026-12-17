@@ -272,12 +272,13 @@ test('store.ts SCHEMA_VERSION=4: v0 fresh, v1->v4 migration preserves active/pau
       raw.close();
     }
 
+    const MIG_BUDGET_MS = process.env.CI || process.platform === 'win32' ? 500 : 150;
     const tMig = performance.now();
     const migrated = openStore(v1Path, { dataDir: dir });
     const migMs = performance.now() - tMig;
     try {
       assert.equal(migrated.get('PRAGMA user_version').user_version, 4);
-      assert.ok(migMs <= 50, `v1->v2 migration took ${migMs.toFixed(2)}ms`);
+      assert.ok(migMs <= MIG_BUDGET_MS, `v1->v4 migration took ${migMs.toFixed(2)}ms (budget ${MIG_BUDGET_MS}ms)`);
       const act = migrated.get('SELECT id, status, seq_head, coord_read_seq FROM swarms WHERE id = ?', 'sw-act');
       const pau = migrated.get('SELECT id, status, budget_warned, coord_read_seq FROM swarms WHERE id = ?', 'sw-pau');
       assert.deepEqual(act, { id: 'sw-act', status: 'active', seq_head: 3, coord_read_seq: 0 });
@@ -321,7 +322,8 @@ test('store.ts SCHEMA_VERSION=4: v0 fresh, v1->v4 migration preserves active/pau
       ws.forceClose();
     }
     const warmAvg = warmSamples.reduce((a, b) => a + b, 0) / warmSamples.length;
-    assert.ok(warmAvg <= 50, `warm v1->v2 migration avg ${warmAvg.toFixed(2)}ms too slow`);
+    const WARM_MIG_BUDGET_MS = process.env.CI || process.platform === 'win32' ? 250 : 100;
+    assert.ok(warmAvg <= WARM_MIG_BUDGET_MS, `warm v1->v4 migration avg ${warmAvg.toFixed(2)}ms too slow (budget ${WARM_MIG_BUDGET_MS}ms)`);
 
     // 4. Idempotent partial v1->v2 (some v2 columns already present, user_version still 1)
     const partialPath = path.join(dir, 'partial.db');

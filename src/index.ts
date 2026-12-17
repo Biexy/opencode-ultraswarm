@@ -1,3 +1,5 @@
+import fs from "node:fs"
+import path from "node:path"
 import { readBoard } from "./board.ts"
 import {
   COORDINATOR_CHARTER, WORKER_CHARTER, ensureCoordinatorCharter, ensureWorkerCharter,
@@ -9,9 +11,21 @@ import { checkFileAccess, heartbeatLeases } from "./leases.ts"
 import { getRegistry, type InstanceSlot } from "./registry.ts"
 import { SWARM_RPC, type RpcSnapshot } from "./rpc.ts"
 import { createRuntime, parseModelSpec, type SwarmRuntime } from "./runtime.ts"
+import { chmodSafe, ensurePrivateDir } from "./store.ts"
 import { createSwarmTools, type StatusPayload } from "./tools.ts"
-import { EPHEMERAL_META_KEY, PLUGIN_ID, TOOL_NAMES, type CallerContext, type SessionBinding, type V2Context, type V2Registration, type WorkerRecord } from "./types.ts"
+import { EPHEMERAL_META_KEY, PLUGIN_ID, TOOL_NAMES, type CallerContext, type SessionBinding, type UiBarrier, type UiHandle, type V2Context, type V2Registration, type WorkerDiffStat, type WorkerRecord } from "./types.ts"
 import { createUiController } from "./ui.ts"
+import { worktreeDiffStat } from "./worktree.ts"
+
+const UI_URL_FILE = "ui-url.txt", DIFF_TTL_MS = 3_000
+const uiUrlPath = (dd: string) => path.join(dd, UI_URL_FILE)
+const rmUiUrl = (dd: string) => { try { fs.rmSync(uiUrlPath(dd), { force: true }) } catch {} }
+function writeUiUrlFile(dd: string, url: string): string | null {
+  try {
+    const f = uiUrlPath(dd); ensurePrivateDir(dd); fs.rmSync(f, { force: true })
+    fs.writeFileSync(f, `${url}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" }); chmodSafe(f, 0o600); return f
+  } catch { return null }
+}
 
 const STOP_NOTE = "[SWARM STOPPED: swarm tools unloaded; run /swarm <task> or use subagent/direct tools]"
 const WRITE_TOOLS = new Set(["write", "edit", "patch", "apply_patch", "multiedit", "multi_edit", "notebook_edit", "notebookedit", "delete", "remove", "move", "rename", "bigboy_write", "bigboy_edit"])
@@ -46,21 +60,38 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   const storeOf = (s: InstanceSlot) => reg.getStore(s.dataDir, s.dataDirKey)
   const toRpcSnap = (sid: string): RpcSnapshot | null => {
     const sn = getStatus(sid); if (!sn) return null
-    const sw = sn.swarm
+    const sw = sn.swarm, bt: string[] = [], bs = sn.barriers ?? [], rt = bs.length ? rtOf(sid) : null
+    for (const b of bs) {
+      for (const t of b.waitFor?.length ? rt!.pendingTargets(sw.id, b.waitFor, b.afterSeq ?? 0) : []) if (typeof t === "string" && t && !bt.includes(t)) { bt.push(t); if (bt.length >= 3) break }
+      if (bt.length >= 3) break
+    }
     return {
       swarm: { id: sw.id, title: sw.title ?? "", status: sw.status, coordinatorSessionId: sw.coordinatorSessionId, createdAt: sw.createdAt, maxMinutes: sw.maxMinutes, tokensUsed: sw.tokensUsed, maxTokens: sw.maxTokens, turnsUsed: sw.turnsUsed, ...(sw.pauseReason ? { pauseReason: sw.pauseReason } : {}) },
-      head: sn.head, budgetPct: sn.budgetPct ?? 0, barriers: sn.barriers?.length ?? 0, unmerged: sn.unmerged?.length ?? 0,
+      head: sn.head, budgetPct: sn.budgetPct ?? 0, barriers: sn.barriers?.length ?? 0, barrierTargets: bt, unmerged: sn.unmerged?.length ?? 0,
       workers: sn.workers.map((w) => ({ name: w.name, sessionId: w.sessionId ?? "", state: w.state, model: w.model ?? null, turnsUsed: w.turnsUsed, workspace: w.workspace, mergedAt: w.mergedAt ?? null, pauseReason: w.pauseReason ?? null })),
     }
   }
+  const getDiffStats = async (s: InstanceSlot, swId: string, repoRoot: string, ws: readonly WorkerRecord[]) => {
+    const unm = ws.filter((w) => w.workspace === "worktree" && w.worktreePath && !w.mergedAt && w.state !== "killed")
+    if (!unm.length) return undefined
+    const ck = `${s.dataDirKey}\0${swId}`, ts = Date.now(), hit = reg.diffCache.get(ck)
+    if (hit && ts - hit.at < DIFF_TTL_MS) return Object.keys(hit.stats).length ? hit.stats : undefined
+    const stats: Record<string, WorkerDiffStat> = {}
+    await Promise.all(unm.slice(0, 16).map(async (w) => {
+      const d = await worktreeDiffStat({ repoRoot, dataDir: s.dataDir, worktreePath: w.worktreePath, branch: w.branch, baseRef: w.baseRef })
+      if (d) stats[w.name] = d
+    }))
+    capEvict(reg.diffCache, 32, reg.diffCache.has(ck)); reg.diffCache.set(ck, { at: Date.now(), stats })
+    return Object.keys(stats).length ? stats : undefined
+  }
   const queueChanged = (sid: string) => {
-    if (!sid || !reg.tuiSeen || !reg.rpcReg?.emit || reg.rpcTimers.has(sid)) return
+    if (!sid || !reg.hasActiveClient() || !reg.rpcReg?.emit || reg.rpcTimers.has(sid)) return
     if (reg.rpcTimers.size >= 64) { const k = reg.rpcTimers.keys().next().value!; clearTimeout(reg.rpcTimers.get(k)); reg.rpcTimers.delete(k) }
-    const tm = setTimeout(() => { reg.rpcTimers.delete(sid); if (reg.tuiSeen) void reg.emitRpc("changed", { sessionID: sid, snapshot: toRpcSnap(sid) }) }, 250)
+    const tm = setTimeout(() => { reg.rpcTimers.delete(sid); if (reg.hasActiveClient()) void reg.emitRpc("changed", { sessionID: sid, snapshot: toRpcSnap(sid) }) }, 250)
     tm.unref?.(); reg.rpcTimers.set(sid, tm)
   }
   const emitRpcFor = (data: unknown) => {
-    if (!reg.tuiSeen || !reg.rpcReg?.emit || !isObj(data)) return
+    if (!reg.hasActiveClient() || !reg.rpcReg?.emit || !isObj(data)) return
     if (typeof data.coordinatorSessionId === "string") queueChanged(data.coordinatorSessionId)
     if (Array.isArray(data.sids)) for (const x of data.sids) if (typeof x === "string") queueChanged(x)
     const swId = typeof data.swarmId === "string" ? data.swarmId : typeof data.id === "string" ? data.id : ""
@@ -75,8 +106,11 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
       getCaller: (sid) => reg.callers.get(sid),
       onModelChanged: (sid, ref) => setCaller(sid, { model: `${ref.providerID}/${ref.id}`, variant: ref.variant }),
       onSwarmsChanged: (n) => reg.setDirActiveCount(s.dataDirKey, n),
-      onSwarmStopped: (csid, r) => { if (r !== "coordinator_deleted") { capEvict(reg.stoppedCoords, 128, reg.stoppedCoords.has(csid)); reg.stoppedCoords.add(csid) } },
-      emitUi: (ev, data) => { reg.uis.get(s.dataDirKey)?.publish(ev, data); emitRpcFor(data) },
+      onSwarmStopped: (csid, r) => { rmUiUrl(s.dataDir); if (r !== "coordinator_deleted") { capEvict(reg.stoppedCoords, 128, reg.stoppedCoords.has(csid)); reg.stoppedCoords.add(csid) } },
+      emitUi: (ev, data) => {
+        if (ev === "roster.updated" || ev === "message.posted" || ev === "board.post") reg.clearDiffCache(s.dataDirKey)
+        reg.uis.get(s.dataDirKey)?.publish(ev, data); emitRpcFor(data)
+      },
     })
     reg.runtimes.set(s.dataDirKey, rt); return rt
   }
@@ -90,9 +124,10 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   }
   const killWorker = (sid: string, name: string, force = false) => rtForSlot(ownerSlot(sid)).killWorker(reqBind(sid).swarmId, name, "killed", force)
   const killAll = (sid: string, force = false) => rtForSlot(ownerSlot(sid)).killAll(reqBind(sid).swarmId, "killed", force)
-  const stopSwarm = async (sid: string, force = false) => {
-    const b = reg.sessions.get(sid); if (!b) return { stopped: false }
-    const rt = rtForSlot(ownerSlot(sid)), stopped = await rt.stopSwarm(b.swarmId, "stopped", force), snap = rt.getStatus(b.swarmId)
+  const stopSwarm = async (sid: string, force = false, skipCoord = false) => {
+    const s = ownerSlot(sid), b = reg.sessions.get(sid)
+    if (!b) { if (!reg.activeDirs.has(s.dataDirKey)) rmUiUrl(s.dataDir); return { stopped: false } }
+    const rt = rtForSlot(s), stopped = await rt.stopSwarm(b.swarmId, "stopped", force, skipCoord && b.role === "coordinator"), snap = rt.getStatus(b.swarmId)
     return { stopped, unmerged: snap ? unmergedOf(snap.workers) : [] }
   }
   const switchModel = async (sid: string, name: string | undefined, model: string) => {
@@ -116,12 +151,14 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   const s0 = reg.sessions.size
   reg.hydrate(slot.dataDir, slot.dataDirKey, Math.max(120_000, slot.config.stall_nudge_ms))
   const hyd = reg.sessions.size > s0
-  await reg.ensureRpc(SWARM_RPC, {
-    snapshot: async (i) => { reg.tuiSeen = true; const sid = isObj(i) && typeof i.sessionID === "string" ? i.sessionID.trim() : ""; return sid ? toRpcSnap(sid) : null },
-    ping: async () => { reg.tuiSeen = true; return { ok: true as const } },
+  const freshRpc = await reg.ensureRpc(SWARM_RPC, {
+    snapshot: async (i) => { reg.touchClient(isObj(i) ? i.client : undefined); const sid = isObj(i) && typeof i.sessionID === "string" ? i.sessionID.trim() : ""; return sid ? toRpcSnap(sid) : null },
+    ping: async (i) => { reg.touchClient(isObj(i) ? i.client : undefined); return { ok: true as const } },
+    bye: async (i) => { reg.dropClient(isObj(i) ? i.client : undefined); return { ok: true as const } },
   })
-  if (hyd && reg.rpcReg) await reg.emitRpc("changed", { sessionID: "*", snapshot: null })
+  if ((hyd || freshRpc) && reg.rpcReg) await reg.emitRpc("changed", { sessionID: "*", snapshot: null })
   const onEvt = async (type: string, data: Record<string, unknown>) => {
+    if (type === "global.disposed") { reg.dropClient(); return }
     const sid = String(data.sessionID ?? (isObj(data.info) ? data.info.id : "") ?? "")
     if (type === "session.deleted" && sid) { reg.stoppedCoords.delete(sid); reg.callers.delete(sid) }
     else if (type === "session.agent.selected" && sid && typeof data.agent === "string" && data.agent.trim()) setCaller(sid, { agent: data.agent.trim() })
@@ -135,7 +172,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
     if (typeof draft?.add !== "function") return
     for (const def of createSwarmTools({
       config, ctx: liveCtx, resolveBinding: (sid) => reg.sessions.get(sid) ?? null, getCurrentModel: (sid) => reg.callers.get(sid)?.model ?? null,
-      setTitle: (sid, t) => rtOf(sid).setTitle(reqBind(sid).swarmId, t), killWorker, switchModel, stopSwarm,
+      setTitle: (sid, t) => rtOf(sid).setTitle(reqBind(sid).swarmId, t), killWorker, switchModel, stopSwarm: (sid, f) => stopSwarm(sid, f, true),
       getStatus: (sid) => getStatus(sid) ?? (() => { throw new Error("no active swarm for this session") })(),
       addWorker: (sid, a, ca) => { const c = reg.callers.get(sid); return rtOf(sid).addWorkers(sid, a, { agent: c?.agent || ca, model: c?.model, variant: c?.variant }) },
       mergeWorker: (sid, n, m) => rtOf(sid).merge(reqBind(sid).swarmId, n, m), postMessage: (sid, i) => rtOf(sid).post(sid, i),
@@ -152,7 +189,8 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
     if (typeof draft?.add !== "function") return
     draft.add(createSwarmCommand({
       ctx: liveCtx, getRepoRoot: () => slot.dir, getStatus, stopSwarm, killWorker, killAll, switchModel,
-      notify: async (message, variant, sessionID) => (reg.tuiSeen && reg.rpcReg?.emit ? reg.emitRpc("toast", { title: "Swarm", message, variant, sessionID }) : false),
+      notify: async (message, variant, sessionID) => (reg.hasActiveClient() && reg.rpcReg?.emit ? reg.emitRpc("toast", { title: "Swarm", message, variant, sessionID }) : false),
+      writeUiUrl: (sid, url) => writeUiUrlFile(ownerSlot(sid).dataDir, url),
       saveCheckpoint: (sid, i) => rtOf(sid).saveCheckpoint(reqBind(sid).swarmId, i),
       listCheckpoints: (sid) => rtOf(sid).listCheckpoints(reqBind(sid).swarmId),
       restoreCheckpoint: (sid, id, force) => rtOf(sid).restoreCheckpoint(reqBind(sid).swarmId, id, { force }),
@@ -165,19 +203,29 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
       pause: (sid, n) => rtOf(sid).pause(reqBind(sid).swarmId, n), resume: (sid, i) => rtOf(sid).resume(reqBind(sid).swarmId, i.name, i.extend), steer: (sid, n, t) => rtOf(sid).steer(reqBind(sid).swarmId, n, t),
       startUi: async (sid) => {
         const s = ownerSlot(sid), ex = reg.uis.get(s.dataDirKey); if (ex) return ex
-        const h = await createUiController({
-          idleTtlMs: s.config.ui_idle_ttl_ms, onIdleStop: () => { reg.uis.delete(s.dataDirKey) },
-          getSnapshot: () => {
+        const raw = await createUiController({
+          idleTtlMs: s.config.ui_idle_ttl_ms, onIdleStop: () => { reg.uis.delete(s.dataDirKey); rmUiUrl(s.dataDir) },
+          getSnapshot: async () => {
             const snap = getStatus(sid)
             const messages = snap ? readBoard(storeOf(s), { swarmId: snap.swarm.id, limit: 100 }).messages : []
-            return { swarm: snap?.swarm ?? null, headSeq: snap?.head ?? 0, workers: snap?.workers ?? [], leases: snap?.leases ?? [], messages }
+            const barriers: UiBarrier[] = snap?.barriers.length
+              ? snap.barriers.map((b) => ({ waiter: b.waiter, targets: rtForSlot(s).pendingTargets(snap.swarm.id, b.waitFor, b.afterSeq ?? 0), sinceSeq: b.afterSeq ?? 0 }))
+                .sort((a, b) => a.sinceSeq - b.sinceSeq || a.waiter.localeCompare(b.waiter) || a.targets.join(",").localeCompare(b.targets.join(",")))
+              : []
+            const diffStats = snap ? await getDiffStats(s, snap.swarm.id, snap.swarm.repoRoot, snap.workers) : undefined
+            return {
+              swarm: snap?.swarm ?? null, headSeq: snap?.head ?? 0, workers: snap?.workers ?? [], leases: snap?.leases ?? [],
+              messages, barriers, unmerged: snap?.unmerged?.length ?? 0, ...(diffStats ? { diffStats } : {}),
+            }
           },
         }).start()
+        const h: UiHandle = { url: raw.url, port: raw.port, publish: raw.publish, close: async () => { rmUiUrl(s.dataDir); try { await raw.close() } finally { rmUiUrl(s.dataDir) } } }
         reg.uis.set(s.dataDirKey, h); return h
       },
       stopUi: async () => {
         const k = reg.uis.has(slot.dataDirKey) ? slot.dataDirKey : reg.uis.size === 1 ? reg.uis.keys().next().value : undefined
-        const h = k ? reg.uis.get(k) : undefined; if (!k || !h) return false; reg.uis.delete(k); await h.close(); return true
+        const h = k ? reg.uis.get(k) : undefined; if (!k || !h) { rmUiUrl(slot.dataDir); return false }
+        reg.uis.delete(k); await h.close(); return true
       },
     }))
   }))

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { assertValidWorkerName, isDisallowedMergePath, isInsideRealRoot, normalizeRelPath } from "./security.ts"
-import type { MergeMode, WorkspaceMode } from "./types.ts"
+import type { MergeMode, WorkerDiffStat, WorkspaceMode } from "./types.ts"
 
 const MAX_GIT_BUF = 8 * 1024 * 1024
 const SWARM_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
@@ -333,4 +333,33 @@ export async function gitRepointBranch(repoRoot: string, dataDir: string, branch
     }
     return await gitUpdateRef(repoRoot, dataDir, `refs/heads/${br}`, s)
   } catch { return false }
+}
+const MAX_DIFF_STAT_BYTES = 2_048, NUMSTAT_RE = /^(\d+|-)\t(\d+|-)\t/
+export async function worktreeDiffStat(opts: {
+  repoRoot: string; dataDir: string; worktreePath?: string | null; branch?: string | null; baseRef?: string | null
+}): Promise<WorkerDiffStat | null> {
+  try {
+    const hasWt = Boolean(opts.worktreePath && fs.existsSync(opts.worktreePath))
+    const useWt = hasWt && Boolean(opts.baseRef || !opts.branch)
+    const cwd = useWt ? (opts.worktreePath as string) : opts.repoRoot
+    const base = opts.baseRef ? assertGitRef(opts.baseRef) : "HEAD"
+    const spec = useWt ? base : (opts.branch ? `${base}...${assertGitRef(opts.branch)}` : "")
+    if (!cwd || !spec) return null
+    const { stdout } = await git(cwd, opts.dataDir, ["diff", "--numstat", "--stat=72,56", "--no-color", spec, "--"], { timeout: 3_000 })
+    let files = 0, ins = 0, del = 0, inStat = false
+    const statLines: string[] = []
+    for (const ln of stdout.split(/\r?\n/)) {
+      const m = !inStat ? NUMSTAT_RE.exec(ln) : null
+      if (m) { files += 1; if (m[1] !== "-") ins += Number(m[1]); if (m[2] !== "-") del += Number(m[2]) }
+      else { inStat = true; statLines.push(ln) }
+    }
+    let stat = statLines.join("\n").trimEnd()
+    if (Buffer.byteLength(stat, "utf8") > MAX_DIFF_STAT_BYTES) {
+      let s = stat.slice(0, MAX_DIFF_STAT_BYTES)
+      while (s.length && Buffer.byteLength(s, "utf8") > MAX_DIFF_STAT_BYTES - 3) s = s.slice(0, -1)
+      if (/[\uD800-\uDBFF]$/.test(s)) s = s.slice(0, -1)
+      stat = `${s}...`
+    }
+    return { files, ins, del, stat }
+  } catch { return null }
 }

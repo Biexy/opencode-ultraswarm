@@ -113,3 +113,29 @@ Native `phase_gate` is intentionally deferred to a future release to avoid schem
 | Quota / billing / rate-limit failure | Provider `429`/billing/quota error after `fallback_models` exhausted (worker paused; worktree/leases kept) | Run `swarm({ action: "models" })`, switch with `/swarm model [name] <model>` (or `swarm({ action: "model", ... })`), and run `/swarm resume [name] [--extend]`. |
 | Network drop / server restart (`paused:network_offline` or `paused:restarted`) | DNS/transport disconnect or OpenCode restart while running (worktree, leases, barriers, and cursors preserved; sleep time shifted) | Once online, run `/swarm resume [name]` (or post an explicit `@<name>` on an active swarm) to revive with unread messages. |
 | Windows CRLF diffs after merge | System/global `core.autocrlf=true` | Handled automatically when no local/worktree `core.autocrlf` is set; add `.gitattributes` (`* text=auto eol=lf`) for strict LF repos. |
+
+## 8. On-Demand Visual Review (`ui-ux-director`)
+
+Use `ui-ux-director` as an **on-demand, read-only Wave-2 gate** — never register it in global `opencode.json` startup config (`0` idle schema or prompt tokens).
+
+- **Spawn profile:** `swarm({ action: "add", name: "ui-ux-director", read_only: true, workspace: "inherit", model: "<multimodal-vision-model>", brief: "..." })`. It reports findings only; the owning Wave-1 author fixes them.
+- **Trigger scope:** Invoke whenever a change touches `src/tui.ts`, `src/ui-assets.ts`, `gui/`, slash-command copy, or `assets/*.png`. Skip for pure backend/storage/lease PRs.
+- **Required writer evidence (capture before spawning):**
+  1. Deterministic **dark and light** PNG captures (`OPENCODE_DRIVE` headless render for the `42`-col / `37`-usable-col TUI sidebar; headless Chromium for `/swarm ui`, desktop + `<= 860px` viewport).
+  2. Resolved **theme tokens JSON** for the active OpenCode build (both `dark` and `light` modes).
+  3. Exact byte counts (`dist/index.js`, `dist/tui.js`, `UI_ASSETS_BYTES`, `nonWs`) from `npm run check`.
+- **Review rubric (grade rendered pixels and metrics, never guesses):**
+  - **Contrast & hierarchy:** Verify WCAG AA contrast on dark and light surfaces (`>= 4.5:1` body/labels, `>= 3:1` large/UI indicators), distinct hover/selection states, and non-colliding semantic colors (`waiting` neutral, `paused` amber, `blocker`/`billing_exhausted`/`killed` red).
+  - **Geometry & alignment:** Every TUI row stays `<= 37` display cells using strict 1-cell geometric glyphs (`▾`/`▸`, `●`/`◐`/`○`/`×`, no wide emoji); verify collapsed and expanded states, urgency sort, and dimmed retired rows.
+  - **States & ergonomics:** Check empty, active, paused (`network_offline`, `billing_exhausted`, `restarted`), active-worker rail, threading/filter controls, and `<= 860px` responsive tabs.
+  - **Strict CSP & budgets:** Confirm `0` `innerHTML`/`outerHTML`/`insertAdjacentHTML`, `0` inline `style=` or `element.style.*`, `0` external URLs, `0` console/404 errors (including favicon), and all files within `dist/index.js`, `dist/tui.js` (`<= 12,288 B`), and `UI_ASSETS_BYTES` (`<= 20,480 B`) caps.
+  - **Public-repo hygiene:** Reject any capture containing usernames, local home paths, `#token=` fragments, or secrets.
+- **Verdict:** Post `@coordinator [done] APPROVE` with scores and verified metrics, or `@coordinator [blocker]` listing each defect with `file:line`, screenshot reference, and measured contrast/byte evidence.
+
+```text
+Goal: Visual & ergonomic Wave-2 review of v0.4.0 TUI/Web UI changes.
+Owns/Leases: Read-only (no edits).
+Inputs: dark/light PNGs + resolved theme tokens JSON + `npm run check` byte counts.
+Verify: WCAG AA contrast, <= 37-col 1-cell glyphs, empty/paused/mobile states, strict CSP, byte caps, and zero PII/tokens in screenshots.
+Handoff: `@coordinator [done] APPROVE <scores + metrics>` or `@coordinator [blocker] <file:line + screenshot + evidence>`.
+```

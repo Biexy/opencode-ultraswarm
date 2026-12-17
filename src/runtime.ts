@@ -3,6 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { postMessage, readBoard, type BoardReadItem, type ReadBoardResult } from "./board.ts"
 import { formatWakeupDelta, formatWorkerInitPrompt } from "./charter.ts"
+import { redactUiToken } from "./commands.ts"
 import { acquireLeases, heartbeatLeases, listHolderWritePaths, listLeases, pathsOverlap, pruneExpiredLeases, releaseLeases } from "./leases.ts"
 import { inferMessageKind, mentionKeysFor, parseMentions } from "./mentions.ts"
 import { checkPolicyCanSpawn, isSessionHalted, notifyPolicySpawn } from "./policy.ts"
@@ -32,7 +33,7 @@ const CRED_RE = /insufficient[_ -]?(?:balance|credits|funds)|payment required|ou
 const BILL_RE = /insufficient[_ -]?quota|billing|quota[_ -]?exhausted|package has expired|free usage exceeded|"1113"|"130[89]"|"1310"/i
 const AUTH_RE = /revoked|invalid.*key|deactivated|subscription[\s\S]{0,40}(?:ended|expired)|workspace.*ended/i
 const SHORT_RE = /retry (?:after|in)|per (?:minute|second)|\b[rt]pm\b/i
-const NET_RE = /\b(?:E(?:NOTFOUND|AI_AGAIN|PIPE|(?:SOCKET)?TIMEDOUT|CONN(?:RESET|REFUSED|ABORTED)|(?:HOST|NET)UNREACH)|UND_ERR_\w*(?:TIMEOUT|SOCKET)|FailedToOpenSocket|UnableToConnect)\b|fetch failed|no such host|socket hang up|network(?: is)? (?:unreachable|error)|connection ?(?:reset|refused|closed)/i
+const NET_RE = /\b(?:E(?:NOTFOUND|AI_AGAIN|PIPE|(?:SOCKET)?TIMEDOUT|CONN(?:RESET|REFUSED|ABORTED)|(?:HOST|NET)UNREACH)|UND_ERR_\w*(?:TIMEOUT|SOCKET)|ERR_SOCKET_CONNECTION_TIMEOUT|FailedToOpenSocket|UnableToConnect)\b|fetch failed|no such host|socket hang up|cannot connect|network(?: is)? (?:unreachable|error|down)|connection ?(?:reset|refused|closed)/i
 const RL_RE = /rate[_ -]?limit|too many requests|overloaded|capacity|resource[_ -]?exhausted|\b429\b|\b503\b/i
 const SC: Record<string, string> = { working: "W", waiting: "I", paused: "P", stopped: "S" }
 const PR_TAG: Record<string, string> = { network_offline: "P:net", restarted: "P:rst", billing_exhausted: "P:bill", rate_limited: "P:rl" }
@@ -180,7 +181,7 @@ export function createRuntime(d: RuntimeDeps) {
   const uw = (id: string, nm: string, c: string, ...v: unknown[]) => qr(`UPDATE workers SET ${c},updated_at=? WHERE ${WK_ROW}`, ...v, now(), id, nm)
   const clrM = (id: string, nm: string) => uw(id, nm, "merged_at=NULL,merged_commit=NULL,merged_branch_sha=NULL")
   const clrDl = (id: string) => { stl.delete(`${id}:deadlock`); idle.delete(id) }
-  const shift = (id: string, dt: number, ts = now()) => { if (dt > 0) { shiftSwarmClock(st, id, dt, ts); const t = idle.get(id); if (t !== undefined) idle.set(id, Math.min(ts, t + Math.floor(dt))) } }
+  const shift = (id: string, dt: number, ts = now()) => { if (Number.isFinite(dt) && dt > 0) { shiftSwarmClock(st, id, dt, ts); const t = idle.get(id); if (t !== undefined) idle.set(id, Math.min(ts, t + Math.floor(dt))) } }
   const revW = (id: string, nm: string, ts: number, ex = "") => { pRsn.delete(`${id}:${nm}`); stl.delete(`${id}:${nm}`); heartbeatLeases(st, id, nm, cfg.lease_ttl_ms, ts); uw(id, nm, `state='waiting',dirty=1,pause_reason=NULL,${WSM},last_activity_at=?${ex}`, ts) }
   const advC = (id: string, seq: number) => { if (seq > 0) qr("UPDATE swarms SET coord_read_seq=MAX(coord_read_seq,?) WHERE id=?", seq, id) }
   const intr = (sid: string) => d.getCtx(sid)?.session?.interrupt?.({ sessionID: sid, resume: false }).catch(() => {})
@@ -263,7 +264,7 @@ export function createRuntime(d: RuntimeDeps) {
     return +(r?.s ?? 0)
   }
   const send = async (sessionID: string, text: string, delivery: "queue" | "steer") => {
-    const s = d.getCtx(sessionID)?.session, p = { sessionID, text, resume: true, delivery, metadata: { ultraswarmInternal: true } }
+    const s = d.getCtx(sessionID)?.session, p = { sessionID, text: redactUiToken(text), resume: true, delivery, metadata: { ultraswarmInternal: true } }
     if (s?.synthetic) await s.synthetic(p); else if (s?.prompt) await s.prompt(p); else throw new Error("no session prompt/synthetic")
   }
   const retire = async (sw: SwarmRecord, w: WorkerRecord, state: "killed" | "stopped", drop: boolean) => {
@@ -596,12 +597,12 @@ export function createRuntime(d: RuntimeDeps) {
     }
     return { ok: blocked.length === 0, killed, blocked }
   }
-  const stopSwarm = async (id: string, reason = "stopped", force = false): Promise<boolean> => {
+  const stopSwarm = async (id: string, reason = "stopped", force = false, skipCoord = false): Promise<boolean> => {
     const sw = gs(id)
     if (!sw) return false
     const allW = lw(id), csid = sw.coordinatorSessionId, sids = [csid, ...allW.map((w) => w.sessionId)]
     us(id, "status='stopped',pause_reason=NULL,paused_at=NULL"); qr(`${BR_CAN}swarm_id=? AND status='open'`, now(), id)
-    await intr(csid)
+    if (!skipCoord) await intr(csid)
     for (const w of allW) {
       if (w.state === S_K) continue
       let drop = force && w.workspace === W && Boolean(w.worktreePath)
@@ -637,7 +638,7 @@ export function createRuntime(d: RuntimeDeps) {
     const ts = now(), cb = cfg.budget, wasA = sw.status === S_A, wasR = sw.pauseReason
     if (!nm && !wasA) { if (sw.pausedAt != null) shift(id, ts - sw.pausedAt, ts); us(id, "status='active',pause_reason=NULL,paused_at=NULL"); syncN() }
     if (extend) { us(id, "max_minutes=max_minutes+?,max_tokens=max_tokens+?,budget_warned=0", cb.max_minutes, cb.max_tokens); clrE(); cFb.delete(id); clrP(id) }
-    if (!nm) pRsn.delete(`${id}:${C}`)
+    if (!nm) { pRsn.delete(`${id}:${C}`); rec.delete(id) }
     clrDl(id); let n = 0
     for (const w of one ? [one] : lw(id)) {
       if (w.state === S_P || (w.state === S_S && w.pauseReason !== DL)) {
@@ -645,9 +646,13 @@ export function createRuntime(d: RuntimeDeps) {
         n++; revW(id, w.name, ts, extend ? ",fallback_index=0" : ""); await wake(id, w.name, "resumed")
       } else if (extend) uw(id, w.name, "fallback_index=0")
     }
+    if (nm && n > 0 && gs(id)?.status === S_A && !lw(id).some((w) => w.state === S_P && (w.pauseReason === RS || w.pauseReason === NO))) rec.delete(id)
     await evalBars(id)
     const csid = sw.coordinatorSessionId, cc = cw.get(id)
-    if (!nm && !inF(csid) && !cExh(csid) && (wasR === NO || wasR === CF || (!hasBar(id, C) && unread(id, C, cc ? cc.since : (sf(id)?.read ?? 0), false).some((m) => m.kind === K_B || (m.kind === "done" && (cc?.mo === false || !m.mentions.length || m.mentions.includes(C) || m.mentions.includes("all")))))) && await wake(id, C, "resumed", { fc: true })) n++
+    const toC = (m: BoardReadItem) => !m.mentions.length || m.mentions.includes(C) || m.mentions.includes("all")
+    const wakeC = wasR === NO || wasR === CF || (!hasBar(id, C) && unread(id, C, cc ? cc.since : (sf(id)?.read ?? 0), false)
+      .some((m) => (m.kind === K_B && toC(m)) || (m.kind === "done" && (cc?.mo === false || toC(m)))))
+    if (!nm && !inF(csid) && !cExh(csid) && wakeC && await wake(id, C, "resumed", { fc: true })) n++
     if (!nm || n > 0) er(id)
     return (nm ? !n && !extend : wasA && !extend && !n) ? NP : OK
   }
@@ -941,6 +946,7 @@ export function createRuntime(d: RuntimeDeps) {
     buildContextDelta, getStatus, startSwarm, setTitle, addWorkers, post, wait, scheduleWake: wake,
     killWorker, killAll, stopSwarm, pause, resume, steer, switchModel, noteCoordModelSwitch, merge,
     saveCheckpoint, listCheckpoints, restoreCheckpoint, onEvent, onRetry, tickWatchdog,
+    pendingTargets: (id: string, ts: readonly string[], a = 0) => barSt(id, ts, a).pending,
   }
 }
 export type SwarmRuntime = ReturnType<typeof createRuntime>

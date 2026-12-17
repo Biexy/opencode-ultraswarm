@@ -39,6 +39,8 @@ export interface SwarmPolicy {
   onSpawn?: (info: { parentSessionId: string; childSessionId: string; swarmId: string; worker: string; agent: string }) => void
 }
 export interface SessionBinding { swarmId: string; role: "coordinator" | "worker"; name: string; repoRoot: string; worktreePath: string | null }
+export interface UiBarrier { waiter: string; targets: string[]; sinceSeq: number }
+export interface WorkerDiffStat { files: number; ins: number; del: number; stat: string }
 export interface UiHandle { url: string; port: number; close: () => Promise<void>; publish: (event: string, data: unknown) => void }
 export interface V2Registration { dispose(): Promise<void> | void }
 export interface V2ToolResult { content: string; metadata?: Record<string, unknown> }

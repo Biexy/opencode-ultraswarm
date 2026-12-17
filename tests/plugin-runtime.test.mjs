@@ -457,12 +457,17 @@ test('plugin runtime: worktree session.move fallback, read_only, budget 80%/100%
     assert.equal(stEnd.workers.find((w) => w.name === 'wt1').state, 'paused');
     assert.equal(stEnd.workers.find((w) => w.name === 'wt1').pauseReason, 'billing_exhausted');
 
-    // Coordinator /swarm ui start & stop
+    // Coordinator /swarm ui start & stop (headless writes tokenized URL to ui-url.txt)
     await host.invokeCommand('swarm', 'ui', { sessionID: 'coord-2' });
     const uiMsg = host.calls.synthetic[host.calls.synthetic.length - 1];
     assert.equal(uiMsg.resume, false);
-    assert.match(uiMsg.text, /http:\/\/127\.0\.0\.1:\d+\/#token=/);
+    assert.match(uiMsg.text, /http:\/\/127\.0\.0\.1:\d+\//);
+    assert.equal(uiMsg.text.includes('#token='), false, 'headless synthetic must not contain raw #token=');
+    assert.match(uiMsg.text, /ui-url\.txt/);
+    const uiUrlFile = path.join(dataDir, 'ui-url.txt');
+    assert.match(fs.readFileSync(uiUrlFile, 'utf8').trim(), /^http:\/\/127\.0\.0\.1:\d+\/#token=\S+$/);
     await host.invokeCommand('swarm', 'ui stop', { sessionID: 'coord-2' });
+    assert.equal(fs.existsSync(uiUrlFile), false, 'ui-url.txt must be removed on /swarm ui stop');
 
     // /swarm stop preserves unmerged worktree and lists it
     await host.invokeCommand('swarm', 'stop', { sessionID: 'coord-2' });

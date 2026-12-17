@@ -68,9 +68,9 @@ test('hygiene: v0.2.0 deps, config, source/bundle/line-length, charter/UI/wire/p
       if (ln.length > maxCodeLineLen) maxCodeLineLen = ln.length;
     }
   }
-  // Wave A Resilience P0 + TUI/UI polish (#232/#235/#247)
-  assert.ok(nonWsBytes <= 219_000, `non-ws src/*.ts ${nonWsBytes}B exceeds 219000B budget`);
-  assert.ok(prodLines <= 3_560, `prod LOC ${prodLines} exceeds 3560 budget`);
+  // v0.4.0 (#296/#300/#304/#307): measured nonWs=231,896 B (+604 B headroom, +13,500 B vs 219,000), prodLines=3,582 (+18 headroom, +40 vs 3,560), over240=24, maxLine=360
+  assert.ok(nonWsBytes <= 232_500, `non-ws src/*.ts ${nonWsBytes}B exceeds 232500B budget`);
+  assert.ok(prodLines <= 3_600, `prod LOC ${prodLines} exceeds 3600 budget`);
   assert.ok(over240 <= 64, `code lines >240c count ${over240} exceeds 64 budget`);
   assert.ok(maxCodeLineLen <= 1_739, `maxCodeLineLen ${maxCodeLineLen}c exceeds 1739c budget`);
 
@@ -79,8 +79,8 @@ test('hygiene: v0.2.0 deps, config, source/bundle/line-length, charter/UI/wire/p
   if (fs.existsSync(distFile)) {
     const buf = fs.readFileSync(distFile);
     assert.equal(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf, false, 'BOM in dist/index.js');
-    // Wave A Resilience P0 + TUI/UI polish (#232/#235/#247)
-    assert.ok(buf.length <= 174_000, `dist/index.js ${buf.length}B exceeds 174000B budget`);
+    // v0.4.0 (#296/#300/#304/#307): measured 182,614 B (+686 B headroom, +9,300 B vs 174,000)
+    assert.ok(buf.length <= 183_300, `dist/index.js ${buf.length}B exceeds 183300B budget`);
     assert.equal(fs.existsSync(tuiFile), true, 'dist/tui.js must be built alongside dist/index.js');
     const tbuf = fs.readFileSync(tuiFile);
     assert.equal(tbuf[0] === 0xef && tbuf[1] === 0xbb && tbuf[2] === 0xbf, false, 'BOM in dist/tui.js');
@@ -101,10 +101,10 @@ test('hygiene: v0.2.0 deps, config, source/bundle/line-length, charter/UI/wire/p
     const packInfo = JSON.parse(packOut);
     const packEntry = Array.isArray(packInfo) ? packInfo[0] : Object.values(packInfo)[0];
     const packFiles = (packEntry?.files || []).map((entry) => entry.path).sort();
-    assert.equal(packFiles.length, 5, `npm pack must ship 5 files, got ${JSON.stringify(packFiles)}`);
+    assert.equal(packFiles.length, 7, `npm pack must ship 7 files, got ${JSON.stringify(packFiles)}`);
     assert.equal(packFiles.some((p) => p.startsWith('docs/')), false, `npm pack must exclude docs/: ${JSON.stringify(packFiles)}`);
   }
-  assert.deepEqual(pkg.files, ['dist', 'README.md'], 'package.json files must exclude docs/');
+  assert.deepEqual(pkg.files, ['dist', 'gui', 'README.md'], 'package.json files must ship dist, gui, and README.md only');
 
   // Wire tokens: solo 0, coordinator <= 1050, worker <= 550
   resetGlobalSymbols();
@@ -142,6 +142,7 @@ test('hygiene: v0.2.0 deps, config, source/bundle/line-length, charter/UI/wire/p
   const prettyJsonRe = /JSON\.stringify\([^)]*,\s*null\s*,\s*\d+\s*\)/;
   const textChecked = [
     ...walk(path.join(ROOT, 'src')),
+    ...walk(path.join(ROOT, 'gui')),
     ...walk(path.join(ROOT, 'tests')),
     ...walk(path.join(ROOT, 'scripts')),
     ...walk(path.join(ROOT, 'docs')),

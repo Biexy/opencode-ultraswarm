@@ -53,7 +53,7 @@ jobs:
               return out;
             };
             const files = [
-              ...walk("src"), ...walk("tests"), ...walk("scripts"), ...walk("docs"), ...walk(".github"),
+              ...walk("src"), ...walk("gui"), ...walk("tests"), ...walk("scripts"), ...walk("docs"), ...walk(".github"),
               "package.json", "tsconfig.json", "README.md", "LICENSE", ".gitattributes",
             ].filter((f) => fs.existsSync(f));
             for (const f of files) {
@@ -81,8 +81,8 @@ jobs:
               }
             }
             console.log(`prod_loc=${prodLines} non_ws=${nonWsBytes}B over240=${over240} max_line=${maxCodeLineLen}c checked_files=${files.length}`);
-            if (nonWsBytes > 219000) throw new Error(`non-ws src/*.ts ${nonWsBytes}B exceeds 219000B budget`);
-            if (prodLines > 3560) throw new Error(`prod LOC ${prodLines} exceeds 3560 budget`);
+            if (nonWsBytes > 232500) throw new Error(`non-ws src/*.ts ${nonWsBytes}B exceeds 232500B budget`);
+            if (prodLines > 3600) throw new Error(`prod LOC ${prodLines} exceeds 3600 budget`);
             if (over240 > 64) throw new Error(`code lines >240c count ${over240} exceeds 64 budget`);
             if (maxCodeLineLen > 1739) throw new Error(`maxCodeLineLen ${maxCodeLineLen}c exceeds 1739c budget`);
           '
@@ -104,7 +104,7 @@ jobs:
             const size = fs.statSync("dist/index.js").size;
             const tuiSize = fs.statSync("dist/tui.js").size;
             console.log(`dist/index.js=${size}B dist/tui.js=${tuiSize}B`);
-            if (size > 174000) throw new Error(`dist/index.js ${size}B exceeds 174000B budget`);
+            if (size > 183300) throw new Error(`dist/index.js ${size}B exceeds 183300B budget`);
             if (tuiSize > 12288) throw new Error(`dist/tui.js ${tuiSize}B exceeds 12288B budget`);
           '
       - name: Check test file syntax

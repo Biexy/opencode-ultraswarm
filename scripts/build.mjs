@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url"
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const SRC_DIR = path.join(ROOT, "src")
 const OUT_FILE = path.join(ROOT, "dist", "index.js")
-// Wave A Resilience P0 + TUI/UI polish (#232/#235/#247): SCHEMA_VERSION=4, network_offline, sleep shift, reconnect, pump self-heal
-const MAX_BUNDLE_BYTES = 174_000
+// v0.4.0 (#296/#300/#304/#307): 182,614 B measured (+8,614 B vs 174,000 cap; +686 B headroom; +9,300 B cap delta)
+// Includes #token= redaction + ui-url.txt, tui/gui client liveness, worktree diffStats/barriers snapshot, & web cockpit UI.
+const MAX_BUNDLE_BYTES = 183_300
 const checkOnly = process.argv.includes("--check")
 
 function listTsFiles(dir) {

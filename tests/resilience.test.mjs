@@ -574,7 +574,7 @@ test('R5: wake() failed send preserves cursors; resume() no turn-1 replay, wakes
   }
 });
 
-test('R6 server: dead runPump iterator restarts on watchdog tick & no sentinel on empty DB', async () => {
+test('R6 server: dead runPump iterator restarts on watchdog tick & emits cold-start * sentinel on fresh RPC', async () => {
   resetGlobalSymbols();
   const dataDir = makeTempDir('us-r6-data-');
   const repoDir = makeTempDir('us-r6-repo-');
@@ -587,7 +587,9 @@ test('R6 server: dead runPump iterator restarts on watchdog tick & no sentinel o
   let dispose;
   try {
     dispose = await setup(host.makeContext({ directory: repoDir, options: { data_dir: dataDir } }));
-    assert.equal(host.calls.rpcEvents.filter((e) => e.name === 'changed').length, 0, 'empty DB must not emit * sentinel');
+    const chInit = host.calls.rpcEvents.filter((e) => e.name === 'changed');
+    assert.equal(chInit.length, 1, 'fresh RPC registration must emit 1 cold-start * sentinel');
+    assert.deepEqual(chInit[0].payload, { sessionID: '*', snapshot: null });
     host.seedSession({ id: 'c-pump', directory: repoDir });
     await host.invokeCommand('swarm', 'pump heal', { sessionID: 'c-pump' });
     assert.equal(host.calls.subscribe.length, 1);

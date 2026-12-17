@@ -20,6 +20,7 @@ export interface SwarmCommandDeps {
   pause: (sessionId: string, name?: string) => Maybe<unknown>
   resume: (sessionId: string, input: { name?: string; extend: boolean }) => Maybe<unknown>; steer: (sessionId: string, name: string, text: string) => Maybe<unknown>
   switchModel: (sessionId: string, name: string | undefined, model: string) => Maybe<unknown>; startUi: (sessionId: string) => Maybe<Pick<UiHandle, "url" | "port">>
+  writeUiUrl?: (sessionId: string, url: string) => Maybe<string | null>
   saveCheckpoint?: (sessionId: string, input: { label?: string; reason: string }) => Maybe<CheckpointRecord>
   listCheckpoints?: (sessionId: string) => Maybe<CheckpointRecord[]>
   restoreCheckpoint?: (sessionId: string, id: string, force?: boolean) => Maybe<{ ok: boolean; id?: string; headSha?: string; preRestoreId?: string; repointed?: string[]; failedRepoint?: string[]; error?: string }>
@@ -90,9 +91,20 @@ export function formatSwarmStatus(snap: StatusPayload, now = Date.now()): string
   ].join("\n")
 }
 
-const descOf = (t: string) => { const f = t.trim().split(/\r?\n/, 1)[0] ?? ""; return f.length <= 120 ? f || "swarm" : `${f.slice(0, 117)}...` }
-async function emit(ctx: V2Context, sessionID: string, text: string, start: boolean): Promise<void> {
-  const s = ctx.session, p = { sessionID, text, resume: start, delivery: (start ? "steer" : "queue") as "steer" | "queue" }, sp = { ...p, description: descOf(text) }
+const HELP_DESC = "Swarm: <task> | status | stop | kill | pause | resume | steer | model | ckpt [save|list|restore] | ui [stop] | help"
+export const redactUiToken = (s: string): string => s.replace(/#token=[^\s"'<>]+/gi, "#token=[redacted]")
+const descOf = (t: string) => {
+  const ls = redactUiToken(t).trim().split(/\r?\n/).map((l) => l.trim().replace(/^-\s+/, "").replace(/\s{2,}/g, " ")).filter(Boolean)
+  if (!ls.length) return "swarm"
+  let f = ls[0]
+  if (ls.length > 1 && (f.endsWith(":") || f.length < 72)) {
+    for (let i = 1; i < ls.length && i < 4 && f.length < 116; i++) f += ` · ${ls[i]}`
+  }
+  return f.length <= 120 ? f : `${f.slice(0, 117)}...`
+}
+async function emit(ctx: V2Context, sessionID: string, text: string, start: boolean, desc?: string): Promise<void> {
+  const safe = redactUiToken(text), s = ctx.session
+  const p = { sessionID, text: safe, resume: start, delivery: "steer" as const }, sp = { ...p, description: descOf(desc ?? safe) }
   if (start) { if (s?.prompt) await s.prompt(p); else if (s?.synthetic) await s.synthetic(sp) }
   else { if (s?.synthetic) await s.synthetic(sp); else if (s?.prompt) await s.prompt(p) }
 }
@@ -108,14 +120,26 @@ export function createSwarmCommand(deps: SwarmCommandDeps) {
     async execute(input: { sessionID?: string; prompt?: { text?: string }; delivery?: string }): Promise<void> {
       const sid = typeof input?.sessionID === "string" ? input.sessionID.trim() : ""; if (!sid) return
       const p = parseSwarmCommand(input?.prompt?.text ?? "")
-      const reply = async (t: string, v: NotifyVariant = "info") => { if (deps.notify && (await deps.notify(t, v, sid)) === true) return; await emit(deps.ctx, sid, t, false) }
+      const reply = async (t: string, v: NotifyVariant = "info", desc?: string) => {
+        if (deps.notify && (await deps.notify(t, v, sid)) === true) return
+        await emit(deps.ctx, sid, t, false, desc)
+      }
       try {
-        if (p.op === "help" || p.op === "error") return await reply(p.op === "help" ? SWARM_HELP_TEXT : p.message, p.op === "error" ? "error" : "info")
-        if (p.op === "status") { const snap = await deps.getStatus(sid); return await reply(snap ? formatSwarmStatus(snap) : "No active swarm. Start one with /swarm <task>.") }
+        if (p.op === "help") return await reply(SWARM_HELP_TEXT, "info", HELP_DESC)
+        if (p.op === "error") return await reply(p.message, "error")
+        if (p.op === "status") {
+          const snap = await deps.getStatus(sid)
+          if (!snap) return await reply("No active swarm. Start one with /swarm <task>.")
+          const sw = snap.swarm, wk = snap.workers.filter((w) => w.state === "working").length
+          const st = sw.status === "paused" && sw.pauseReason ? `${sw.status}:${sw.pauseReason}` : sw.status
+          const sd = `Swarm ${sw.id} [${st}] #${snap.head} · ${wk}/${snap.workers.length}w${snap.unmerged?.length ? ` · ${snap.unmerged.length} unm` : ""}${snap.barriers?.length ? ` · ${snap.barriers.length} bar` : ""}`
+          return await reply(formatSwarmStatus(snap), "info", sd)
+        }
         if (p.op === "stop") {
           const r = p.force ? await deps.stopSwarm(sid, true) : await deps.stopSwarm(sid)
           const ex = r.unmerged?.length ? `\nUnmerged worktrees (kept):\n${r.unmerged.map((u) => `  - ${u.name}: ${u.branch ?? "?"} (${u.worktreePath ?? "?"})`).join("\n")}` : ""
-          return await reply(r.stopped ? `Swarm stopped.${ex}` : "No active swarm to stop.", !r.stopped ? "info" : r.unmerged?.length ? "warning" : "success")
+          const sd = r.stopped && r.unmerged?.length ? `Swarm stopped · ${r.unmerged.length} unmerged kept: ${r.unmerged.map((u) => u.name).join(", ")}` : undefined
+          return await reply(r.stopped ? `Swarm stopped.${ex}` : "No active swarm to stop.", !r.stopped ? "info" : r.unmerged?.length ? "warning" : "success", sd)
         }
         if (p.op === "kill") {
           if (p.name === "all" && deps.killAll) {
@@ -140,7 +164,10 @@ export function createSwarmCommand(deps: SwarmCommandDeps) {
         if (p.op === "ckpt_list") {
           if (!deps.listCheckpoints) return await reply("Checkpoints unavailable.", "error")
           const cs = await deps.listCheckpoints(sid)
-          return await reply(cs.length ? [`Checkpoints (${cs.length}):`, ...cs.map((c) => `  - ${c.id} ${new Date(c.createdAt).toISOString().slice(11, 19)}Z ${c.reason} ${c.headSha ? c.headSha.slice(0, 8) : "no-git"}${c.label ? ` "${c.label}"` : ""}`)].join("\n") : "No checkpoints.")
+          if (!cs.length) return await reply("No checkpoints.")
+          const sd = `Checkpoints (${cs.length}): ${cs.map((c) => `${c.id}${c.label ? ` "${c.label}"` : ""}`).join(", ")}`
+          const body = [`Checkpoints (${cs.length}):`, ...cs.map((c) => `  - ${c.id} ${new Date(c.createdAt).toISOString().slice(11, 19)}Z ${c.reason} ${c.headSha ? c.headSha.slice(0, 8) : "no-git"}${c.label ? ` "${c.label}"` : ""}`)].join("\n")
+          return await reply(body, "info", sd)
         }
         if (p.op === "ckpt_restore") {
           if (!deps.restoreCheckpoint) return await reply("Checkpoints unavailable.", "error")
@@ -149,7 +176,17 @@ export function createSwarmCommand(deps: SwarmCommandDeps) {
           return await reply(`Restored ${p.id} (${(r.headSha ?? "").slice(0, 8)})${r.preRestoreId ? `; pre-restore ${r.preRestoreId}` : ""}${r.repointed?.length ? `; repointed ${r.repointed.join(",")}` : ""}${r.failedRepoint?.length ? `; failed repoint ${r.failedRepoint.join(",")}` : ""}.`, r.failedRepoint?.length ? "warning" : "success")
         }
         if (p.op === "ui_stop") { const ok = Boolean(await deps.stopUi()); return await reply(ok ? "Swarm UI stopped." : "Swarm UI is not running.", ok ? "success" : "info") }
-        if (p.op === "ui_start") { const ui = await deps.startUi(sid); return await reply(`Swarm UI (read-only, loopback): ${ui.url}\nKeep the #token fragment private. Stop with /swarm ui stop (auto-stops on idle TTL).`) }
+        if (p.op === "ui_start") {
+          const ui = await deps.startUi(sid)
+          const full = `Swarm UI (read-only, loopback): ${ui.url}\nKeep the #token fragment private. Stop with /swarm ui stop (auto-stops on idle TTL).`
+          if (deps.notify && (await deps.notify(full, "info", sid)) === true) return
+          const base = ui.port ? `http://127.0.0.1:${ui.port}/` : ui.url.replace(/#.*$/, "")
+          const file = deps.writeUiUrl ? await deps.writeUiUrl(sid, ui.url) : null
+          const msg = file
+            ? `Swarm UI (read-only, loopback): ${base} | full URL (0600): ${file}\nOpen the URL from that file directly. Removed on stop (/swarm ui stop or idle TTL).`
+            : `Swarm UI (read-only, loopback): ${base}\nToken omitted from chat context; attach TUI/GUI or stop with /swarm ui stop.`
+          return await emit(deps.ctx, sid, msg, false, file ? `Swarm UI: ${base} — URL in ${file}` : `Swarm UI: ${base} (token omitted)`)
+        }
         const res = await deps.startSwarm(sid, { task: p.task, repoRoot: deps.getRepoRoot?.() })
         const sw = "swarm" in res ? res.swarm : res, created = "swarm" in res ? res.created !== false : true
         await emit(deps.ctx, sid, `${COORDINATOR_ACTIVATION_HINT}\n\nSwarm ${sw.id} (${created ? "started" : "already active"}).\nTask:\n${p.task}`, true)

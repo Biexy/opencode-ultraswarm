@@ -1,0 +1,9 @@
+id = "opencode-ultraswarm"
+name = "UltraSwarm"
+version = "0.4.0"
+contract = "1.15"
+description = "Swarm status sidebar and native zero-LLM toasts for opencode-ultraswarm."
+entry = "init.js"
+capabilities = ["server-write"]
+homepage = "https://github.com/Biexy/opencode-ultraswarm"
+license = "MIT"

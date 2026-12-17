@@ -381,7 +381,10 @@ test('v0.2.0: barriers after_seq, unknown-target reject, cancel-prior, auto-park
     }
     await host.invokeCommand('swarm', 'ui', { sessionID: 'coord-r' });
     const uiTxt = host.calls.synthetic[host.calls.synthetic.length - 1].text;
-    const uiUrl = uiTxt.match(/http:\/\/127\.0\.0\.1:\d+\/#token=\S+/)[0];
+    assert.equal(uiTxt.includes('#token='), false, 'headless synthetic must omit raw #token=');
+    assert.match(uiTxt, /http:\/\/127\.0\.0\.1:\d+\//);
+    const uiUrl = fs.readFileSync(path.join(dataDir, 'ui-url.txt'), 'utf8').trim();
+    assert.match(uiUrl, /^http:\/\/127\.0\.0\.1:\d+\/#token=\S+$/);
     const snap = await readFirstSseSnapshot(uiUrl);
     assert.equal(snap.stats.headSeq, startHead + 100, 'UI snapshot headSeq must reflect true head when >16KB');
     assert.ok(snap.messages.length < 100, '16KB cap must truncate message list');

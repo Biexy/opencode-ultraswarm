@@ -1,6 +1,6 @@
 # opencode-ultraswarm
 
-Lean, zero-runtime-dependency OpenCode v2 (`>=2.5.0`) multi-agent swarm plugin (`v0.3.0`) with a shared SQLite message board, non-blocking `@mention` wakeups, atomic file-ownership leases, opt-in git worktree isolation, checkpoints, billing/quota failover, disconnect/sleep/restart resilience, an auto-loaded TUI sidebar, and a lazy read-only loopback UI.
+Lean, zero-runtime-dependency OpenCode v2 (`>=2.5.0`) multi-agent swarm plugin (`v0.4.0`) with a shared SQLite message board, non-blocking `@mention` wakeups, atomic file-ownership leases, opt-in git worktree isolation, checkpoints, billing/quota failover, disconnect/sleep/restart resilience, an auto-loaded TUI sidebar, and a lazy read-only loopback cockpit UI.
 
 ## Quick Install
 
@@ -9,7 +9,7 @@ Lean, zero-runtime-dependency OpenCode v2 (`>=2.5.0`) multi-agent swarm plugin (
 Paste this prompt into an OpenCode chat:
 
 ```text
-Add "https://github.com/Biexy/opencode-ultraswarm/releases/download/v0.3.0/opencode-ultraswarm-0.3.0.tgz" to the "plugins" array in my opencode.json without removing existing entries.
+Add "https://github.com/Biexy/opencode-ultraswarm/releases/download/v0.4.0/opencode-ultraswarm-0.4.0.tgz" to the "plugins" array in my opencode.json without removing existing entries.
 ```
 
 OpenCode `2.5+` downloads and extracts the pinned release tarball via its embedded package installer with `ignoreScripts: true` (`0` external `bun` or `npm` required), watches `opencode.json` (`100 ms` debounce), and live-loads both `exports["./server"]` (`dist/index.js`) and `exports["./tui"]` (`dist/tui.js`) with **0** restarts and **0** `cli.json` or `tui.json` edits. Verify the pinned tarball against `SHA256SUMS.txt` on the GitHub Release page.
@@ -27,7 +27,7 @@ opencode plugin add opencode-ultraswarm
 ```json
 {
   "plugins": [
-    "https://github.com/Biexy/opencode-ultraswarm/releases/download/v0.3.0/opencode-ultraswarm-0.3.0.tgz"
+    "https://github.com/Biexy/opencode-ultraswarm/releases/download/v0.4.0/opencode-ultraswarm-0.4.0.tgz"
   ]
 }
 ```
@@ -57,7 +57,7 @@ For multi-agent patterns (Wave-0/1/2 cookbook, Approval Board recipe, companion-
 - **Zero idle overhead** — no open ports, timers, or tool-schema bloat on solo sessions (`0` tokens until `/swarm <task>` activates).
 - **Zero-collision coexistence** — registers `0` named agents, `0` skills, and `0` coding/patch tools; never overrides the default agent or replaces session permission lists; coexists cleanly with companion plugins (preserving companion retry decisions and ephemeral message metadata such as `metadata.bigboyEphemeral`).
 - **KV-cache safe** — active/paused coordinators (`COORDINATOR_CHARTER`, `<=800` tokens) and workers (`WORKER_CHARTER`, `<=338` tokens) each receive one static byte-identical charter appended to `system` (`0` tokens when solo or after `/swarm stop`, aside from a one-shot 85-char stop notice on the next turn after stopping); `tasks[]` shards emit the shared brief before per-worker slices; volatile unread deltas and compact roster summaries attach as tagged ephemeral parts (`metadata.ultraswarmEphemeral`) coalesced into a shallow-cloned trailing `user` message (`\n\n`-separated, preventing consecutive `[tool, user, user]` messages) and stripped on compaction.
-- **Dual-bundle ESM** — `dist/index.js` (`<= 174,000 B` cap) plus separate auto-loaded `dist/tui.js` (`<= 12,288 B` cap) for Bun `1.4+` and Node `>=22.13` (`0` runtime/dev npm deps; `--minify-identifiers` kept off).
+- **Lean ESM + Desktop bridge** — `dist/index.js` (`<= 183,300 B` cap), separate auto-loaded `dist/tui.js` (`<= 12,288 B` cap), and experimental OpenCode Desktop `v2.6.1` PsychoScript bridge `gui/` (`exports["./gui-experimental"]`, `gui/plugin.toml` + `gui/init.js`) for Bun `1.4+` and Node `>=22.13` (`0` runtime/dev npm deps; `--minify-identifiers` kept off).
 
 ## Screenshots
 
@@ -73,7 +73,7 @@ For multi-agent patterns (Wave-0/1/2 cookbook, Approval Board recipe, companion-
 
 ## Slash Commands (`/swarm`)
 
-All control/status subcommands run imperatively via `command.transform` with zero LLM turns: they emit TUI toasts over `ctx.rpc` when the TUI sidebar is attached, and fall back to concise 1-line `description` (`<=120` chars) `synthetic` output (`resume: false`, or `session.prompt` with `resume: false` if `synthetic` is unavailable) otherwise. `/swarm <task>` starts or activates a swarm via `session.prompt` (fallback `synthetic`) with `resume: true` and `delivery: "steer"`.
+All control/status subcommands run imperatively via `command.transform` with zero LLM turns when a `tui` or `gui` client is attached: they emit toasts over `ctx.rpc` (`ping`/`bye` active-client tracking clears disconnected clients instead of silently dropping feedback). Without an active `tui`/`gui` client, they fall back to an informative 1-line `description` (`<=120` chars) `synthetic` notice (`resume: false, delivery: "steer"`, or `session.prompt` if `synthetic` is unavailable) — firing `0` LLM calls at command time and batching consecutive passive notices into the next user prompt's single LLM turn instead of spawning extra turns *(OpenCode `v2.6.1` `session.synthetic` has no display-only flag, so headless fallback notices still enter that next prompt's context)*. Raw `#token=` URLs are never placed in `session.synthetic` or `session.prompt`: when `/swarm ui` starts headless, the full tokenized URL is written to a `0o600` `ui-url.txt` file inside `data_dir` (deleted on `/swarm ui stop`, `/swarm stop`, and idle stop), and the notice shows only the bare `http://127.0.0.1:<port>/` URL plus that file path. `/swarm <task>` starts or activates a swarm via `session.prompt` (fallback `synthetic`) with `resume: true` and `delivery: "steer"`.
 
 | Command | Action |
 |---|---|
@@ -92,18 +92,21 @@ All control/status subcommands run imperatively via `command.transform` with zer
 ## Right-Side TUI Sidebar
 
 ```text
-▼ Swarm  ● active           #42 · 2/4
-  ← coord  Auth & TUI polish
+▾ Swarm  ● active           #42 · 1/4
+  ← coord · Auth & TUI polish
   ━━━── 12/45m · 142k · 1 unm · 1 bar
+  wait: @api
   ● @api      cl-sonnet-4-5    4t wt
+  ◐ @probe    gm-2.5-pro  bill 5t inh
   ○ @tui      ds-v4.1-flash    2t wt✓
-  ⏸ @probe    gm-2.5-pro  bill 5t inh
 ```
 
-- Auto-loaded via `exports["./tui"]` (`dist/tui.js`, plugin ID `opencode-ultraswarm:tui`) into OpenCode's `sidebar.content` slot (`append`), styled as a borderless `37`-column section using lazy `ctx.theme` tokens for native dark and light theme parity.
-- Collapsible header toggles on left-click (`ctx.storage.store` persistence with signal fallback), shows status (`active`/`paused` + compact pause tag when paused) and `#head · working/total`, plus a clickable `← coord` back-link when viewing a worker tab, a 5-cell budget gauge (`<80%` / `>=80%` / `>=100%`), elapsed/budget minutes, token count, and `unm`/`bar` counts when `> 0`.
-- Worker rows show semantic status glyphs (`●` working, `○` waiting, `⏸` paused, `✕` killed/stopped), `@name` (highlighted on the active session), smart-shortened truncated model names, compact pause tags (`bill`, `rl`, `net`, `rst`), turn count, and workspace (`wt`, `wt✓`, `inh`). Left-clicking a row (`onMouseUp`, ignoring active text selections) navigates via `ctx.ui.router.navigate`; toast notifications forward `sessionID` for OpenCode's cross-session `Open` action.
-- Receives push `changed` and `toast` events over `ctx.rpc` (`ultraswarm.v1`), coalesced to `<= 4 Hz` (`250 ms` trailing timer, cap `64`), with a guarded single `snapshot` fetch per `sessionID` and an initial `ping`. Opens `0` SQLite connections in the TUI PID (no `sqlite`, `node:*`, or server runtime imports) and uses `0` timers or height (`visible: false`) when idle or stopped.
+- Auto-loaded via `exports["./tui"]` (`dist/tui.js`, plugin ID `opencode-ultraswarm.tui`) into OpenCode's `sidebar.content` slot (`append`), styled as a borderless `37`-column section using lazy, contrast-tuned `ctx.theme` tokens for native dark and light theme parity (including distinct light-mode emerald/crimson/amber/blue/muted tokens and hover surface).
+- Collapsible header (`▾`/`▸`) toggles on left-click (`ctx.storage.store` persistence via the colon-free `opencode-ultraswarm.tui` ID, with signal fallback), shows status (`active`/`paused` + compact pause tag) and `#head · working/total`, plus compact `!N` / `Nu` warning counters when collapsed and nonzero. Includes a full-row hoverable/clickable `← coord · <title>` back-link on worker tabs, an indented 5-cell budget gauge (`<80%` / `>=80%` / `>=100%`), elapsed/budget minutes, token count, `unm`/`bar` counts when `> 0`, and a compact `wait: @...` barrier target pulse line when open `wait_for` barriers exist.
+- Worker rows are urgency-sorted (`working` -> `paused` -> unmerged `waiting` -> merged `waiting` -> `stopped`/`killed`) with strict 1-cell geometric glyphs (`●` working, `◐` paused, `○` waiting, `×` killed/stopped), dimmed retired rows, a leading `▸ ` rail on the active worker tab, smart-shortened model names, compact pause tags (`bill`, `rl`, `net`, `rst`), turn count, and workspace (`wt`, `wt✓`, `inh`). Left-clicking a row (`onMouseUp`, ignoring active text selections) navigates via `ctx.ui.router.navigate`; toast notifications forward `sessionID` for OpenCode's cross-session `Open` action.
+- Receives push `changed` and `toast` events over `ctx.rpc` (`ultraswarm.v1`), coalesced to `<= 4 Hz` (`250 ms` trailing timer, cap `64`), with a guarded single `snapshot` fetch per `sessionID`, an unconditional startup `changed` `"*"` signal (closing cold-start lazy-boot races), `ping({ client: "tui" })` registration (plus toast ack), and `bye({ client: "tui" })` on dispose. Opens `0` SQLite connections in the TUI PID (no `sqlite`, `node:*`, or server runtime imports) and uses `0` timers or height (`visible: false`) when idle or stopped.
+
+- **OpenCode Desktop bridge (experimental, `v2.6.1`):** Exposed via `exports["./gui-experimental"]` (`gui/plugin.toml`, contract `1.15`, + `gui/init.js`) for OpenCode Desktop's PsychoScript runtime. Declares `capabilities = ["server-write"]` as required by `Server.RpcAsync`, registers `ping`/`bye` with `client: "gui"`, forwards `rpc.ultraswarm.v1.toast` to native `Toast.Show` (with loopback-only `Open UI` and `Copy URL` actions for `/swarm ui` URLs), and mounts a memoized `sidebar.section` swarm card (returning `null` when idle).
 
 ## Disconnect, Sleep & Restart Resilience
 
@@ -112,7 +115,7 @@ All control/status subcommands run imperatively via `command.transform` with zer
 - **Crash & restart hydration:** `hydrate()` skips `deleted` worker bindings and — only when `working` rows exist — reconciles zombie `working` workers to `paused:restarted` (preserving `wait_since`, worktrees, and leases, while keeping stopped-only idle reopen 0-write). Emits a one-shot compact `Recovered:` line in the ephemeral context delta (`<= 3` SQL reads, `0 B` added to `system`) and restores parked coordinator barrier wakeups.
 - **Sleep & wall-clock jump protection:** `inherit` write leases stay protected while a worker is `working` or `paused`. On watchdog wall-clock jumps (`dt > 2 * tickInterval`), on `/swarm resume` (`now - paused_at`), and on `hydrate()` gaps (`> 60s` for surviving non-empty active swarms), timestamps shift forward so offline sleep does not burn `budget.max_minutes`, expire valid leases, or fire false stall/deadlock nudges.
 - **Cursor safety & one-command reconnect:** `wake()` advances `last_read_seq` and `coord_read_seq` only after `send()` succeeds. `/swarm resume` anchors `wait_since` at `last_read_seq`, revives `paused` (skipping still-exhausted `billing_exhausted` workers on bare swarm resume unless `--extend` or named) and non-deleted `stopped` workers, heartbeats leases, re-evaluates barriers, and wakes the coordinator after `network_offline`/`coordinator_failed` pauses or unread `[done]`/`[blocker]` posts (when no barrier is open). On an active swarm, an explicit `@worker` mention (not `@all`) auto-revives `network_offline`, `restarted`, or non-deleted `stopped` workers (never `manual`, `billing_exhausted`, or `rate_limited`).
-- **Zero-timer TUI resync & pump self-heal:** The TUI sidebar clears its fetch cache and re-runs `ping` + `snapshot` on `server.connected` and on the sentinel `changed` event (`sessionID: "*"`, emitted once on startup when active/paused swarms hydrate), clears `fetched` on `global.disposed`, and the server watchdog re-arms the event pump if its iterator exits.
+- **Zero-timer TUI resync & pump self-heal:** The TUI sidebar clears its fetch cache and re-runs `ping` + `snapshot` on `server.connected` and on the sentinel `changed` event (`sessionID: "*"`, emitted once on plugin init), clears `fetched` on `global.disposed`, and the server watchdog re-arms the event pump if its iterator exits.
 
 ## Caller Inheritance & Billing/Quota Failover
 
@@ -141,12 +144,12 @@ All control/status subcommands run imperatively via `command.transform` with zer
 - **Default workspace is `inherit`** (fast for readers and disjoint-file authors; works outside git). Opt into `workspace: "worktree"` for git branch/commit isolation, rollback safety, and the `merge` gate — **not** concurrent edits to overlapping paths (disjoint, non-empty `leases[]` are still required and exclusive across `worktree` writers; `node_modules` and ignored build artifacts are not copied; fails closed outside a git repo).
 - **Atomic leases** enforce shared `read` / exclusive `write` paths via `tool.hook("execute.before")` on file-edit tools (canonical `realpathSync`, rejecting traversal, symlinks, ADS, and overlapping write prefixes; shell/`bash` is not lease-hooked and is governed by the charter + merge gate). `inherit` write leases release on `done`/`kill`/`session.deleted`; `worktree` write leases hold until `merge`/`kill`, and post-merge `worktree` writes are blocked until re-leased.
 - **Merge gate & line endings** (`swarm merge`) checks `git diff --raw -z` (rejecting unleased paths, symlinks `120000`, submodules `160000`, `.gitmodules`, `.git/**`), fails closed on uncommitted/untracked worktree files or dirty base tracked files, handles idempotent re-merges and empty diffs against `HEAD`, and verifies via `git merge-tree --write-tree`. On worktree/merge ops, non-local `core.autocrlf` is overridden with `-c core.autocrlf=false` while honoring explicit `local`/`worktree` git config. `swarm stop` deletes clean verified-merged worktrees and keeps unmerged/dirty ones (unless `--force` / `force: true`).
-- **Loopback UI** binds `127.0.0.1:0` only on `/swarm ui`, serves unauthenticated static shells (`/`, `/app.js`, `/app.css`) with strict `CSP`, `Host` validation, and `textContent` rendering, and gates `/events` (`fetch()`-SSE) behind a 256-bit per-launch `#token=` Bearer check (`timingSafeEqual`) plus `Origin`/`Sec-Fetch-Site`.
+- **Loopback cockpit UI** binds `127.0.0.1:0` only on `/swarm ui`, serves unauthenticated static shells (`/`, `/app.js`, `/app.css`, inline SVG favicon) with strict `CSP`, `Host` validation, zero inline `style=`/`innerHTML`, and `textContent` rendering, and gates `/events` (`fetch()`-SSE) behind a 256-bit per-launch `#token=` Bearer check (`timingSafeEqual`) plus `Origin`/`Sec-Fetch-Site`. Includes elevated dark/light surfaces, separated semantic badges, `UNMERGED`/`BARRIERS` and 5-segment budget header metrics, contextual pause/recovery banners with 1-click copy, an adaptive sidebar with urgency-sorted cards, expandable worktree `git diff --stat` summaries (`3s` cache, only for unmerged worktrees; `Copy merge` copies a plain coordinator instruction rather than a slash command), and open barriers, interactive `↩ #N` reply jumps, click-to-filter `@worker`/`@mention`, keyboard shortcuts (`/`, `1`–`6`, `j`/`k`, `u`, `Esc`), and a `<= 860px` tab switcher. When started without an active `tui`/`gui` listener, the tokenized URL is written to `0o600` `ui-url.txt` inside `data_dir` (removed on stop) instead of entering `session.synthetic`.
 - **Secret redaction** runs on every board write before persistence (built-in regexes plus optional `Symbol.for("opencode.swarm.policy")` redactor). All worker sessions receive mandatory `parentID` at `session.create` so parent leash/scope plugins inherit cleanly on turn 1.
 
 ## Configuration
 
-Optional JSON at `~/.config/opencode/ultraswarm.json` or `<repo>/.opencode/ultraswarm.json` (12 keys max; unknown keys rejected):
+Optional JSON loaded from the first user config directory (`OPENCODE_CONFIG_DIR`, then `$XDG_CONFIG_HOME/opencode`, then `~/.config/opencode`) at `ultraswarm.json`, overlaid by `<repo>/.opencode/ultraswarm.json` (12 keys max; unknown keys rejected):
 
 ```json
 {

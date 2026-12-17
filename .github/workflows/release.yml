@@ -43,7 +43,7 @@ jobs:
         run: npm run check
       - name: Run Bun tests (sequential)
         run: bun test tests/
-      - name: Pack tarball, verify 5 files, and generate SHA256SUMS.txt
+      - name: Pack tarball, verify 7 files, and generate SHA256SUMS.txt
         id: pack
         run: |
           PACK_JSON="$(npm pack --json)"
@@ -51,8 +51,8 @@ jobs:
             const raw = JSON.parse(process.argv[1]);
             const entry = Array.isArray(raw) ? raw[0] : Object.values(raw)[0];
             const files = (entry?.files || []).map((f) => f.path).sort();
-            const expected = ["LICENSE", "README.md", "dist/index.js", "dist/tui.js", "package.json"];
-            if (files.length !== 5 || JSON.stringify(files) !== JSON.stringify(expected)) {
+            const expected = ["LICENSE", "README.md", "dist/index.js", "dist/tui.js", "gui/init.js", "gui/plugin.toml", "package.json"];
+            if (files.length !== 7 || JSON.stringify(files) !== JSON.stringify(expected)) {
               throw new Error(`Unexpected npm pack file list: ${JSON.stringify(files)}`);
             }
             if (!entry?.filename) throw new Error("Missing tarball filename");
@@ -107,8 +107,8 @@ jobs:
             const raw = JSON.parse(process.argv[1]);
             const entry = Array.isArray(raw) ? raw[0] : Object.values(raw)[0];
             const files = (entry?.files || []).map((f) => f.path).sort();
-            const expected = ["LICENSE", "README.md", "dist/index.js", "dist/tui.js", "package.json"];
-            if (files.length !== 5 || JSON.stringify(files) !== JSON.stringify(expected)) {
+            const expected = ["LICENSE", "README.md", "dist/index.js", "dist/tui.js", "gui/init.js", "gui/plugin.toml", "package.json"];
+            if (files.length !== 7 || JSON.stringify(files) !== JSON.stringify(expected)) {
               throw new Error(`Unexpected npm pack file list: ${JSON.stringify(files)}`);
             }
           ' "$PACK_JSON"

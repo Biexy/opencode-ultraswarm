@@ -43,8 +43,14 @@ export function normalizeConfig(raw: Record<string, unknown> = {}): SwarmConfig 
     tiers, fallback_models: strList(raw.fallback_models, 8), redact_patterns: strList(raw.redact_patterns, 16),
   }
 }
+export const userConfigDir = (): string => {
+  const oc = process.env.OPENCODE_CONFIG_DIR?.trim()
+  if (oc) return path.resolve(expandHome(oc))
+  const xdg = process.env.XDG_CONFIG_HOME?.trim()
+  return xdg ? path.join(path.resolve(expandHome(xdg)), "opencode") : path.join(os.homedir(), ".config", "opencode")
+}
 export function loadConfig(repoDir?: string, overrides?: Record<string, unknown>): SwarmConfig {
-  const g = readJsonOpt(path.join(os.homedir(), ".config", "opencode", "ultraswarm.json"))
+  const g = readJsonOpt(path.join(userConfigDir(), "ultraswarm.json"))
   const p = repoDir ? readJsonOpt(path.join(repoDir, ".opencode", "ultraswarm.json")) : {}
   const o = isObj(overrides) ? overrides : {}
   const merged: Record<string, unknown> = { ...g, ...p, ...o }

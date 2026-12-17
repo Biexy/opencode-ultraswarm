@@ -1,5 +1,5 @@
 import http, { type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { LeaseRecord, MessageRecord, SwarmRecord, UiHandle, WorkerRecord } from "./types.ts";
+import type { LeaseRecord, MessageRecord, SwarmRecord, UiBarrier, UiHandle, WorkerDiffStat, WorkerRecord } from "./types.ts";
 import { MAX_UI_BODY_BYTES, MAX_UI_CLIENTS, UI_SECURITY_HEADERS, generateUiToken, verifyUiRequest, type HeaderBag } from "./security.ts";
 import { UI_ASSETS } from "./ui-assets.ts";
 
@@ -10,9 +10,13 @@ export interface UiStats { headSeq: number; tokens: number; turns: number; elaps
 export interface UiSnapshotInput {
   swarm: SwarmRecord | null; workers: readonly WorkerRecord[]; leases: readonly LeaseRecord[];
   messages: readonly MessageRecord[]; headSeq?: number; now?: number;
+  barriers?: readonly UiBarrier[]; unmerged?: number; diffStats?: Readonly<Record<string, WorkerDiffStat>>;
 }
 export interface UiSnapshot extends Omit<UiSnapshotInput, "now" | "headSeq"> { stats: UiStats; }
-export interface UiOptions { getSnapshot: () => UiSnapshot | UiSnapshotInput; idleTtlMs?: number; maxClients?: number; maxBodyBytes?: number; keepaliveMs?: number; token?: string; onIdleStop?: () => void; }
+export interface UiOptions {
+  getSnapshot: () => UiSnapshot | UiSnapshotInput | Promise<UiSnapshot | UiSnapshotInput>;
+  idleTtlMs?: number; maxClients?: number; maxBodyBytes?: number; keepaliveMs?: number; token?: string; onIdleStop?: () => void;
+}
 export interface UiStatus { running: boolean; url: string | null; port: number | null; clients: number; }
 export interface UiController { start: () => Promise<UiHandle>; stop: () => Promise<void>; publish: (event: string, data: unknown) => void; status: () => UiStatus; getHandle: () => UiHandle | null; }
 
@@ -29,6 +33,9 @@ export function buildUiSnapshot(input: UiSnapshotInput): UiSnapshot {
       budgetPct: sw ? Math.round(Math.max(pct(sw.tokensUsed, sw.maxTokens), pct(elapsedMs, sw.maxMinutes * 60_000), pct(sw.costUsd, sw.maxCostUsd))) : 0,
       costUsd: sw?.costUsd ?? 0, maxTokens: sw?.maxTokens ?? 0, maxMinutes: sw?.maxMinutes ?? 0, maxCostUsd: sw?.maxCostUsd ?? null,
     },
+    ...(input.barriers !== undefined ? { barriers: [...input.barriers] } : {}),
+    ...(input.unmerged !== undefined ? { unmerged: input.unmerged } : {}),
+    ...(input.diffStats !== undefined ? { diffStats: input.diffStats } : {}),
   };
 }
 
@@ -60,15 +67,18 @@ export function createUiController(options: UiOptions): UiController {
   };
   const drop = (res: ServerResponse) => { if (clients.delete(res) && clients.size === 0) { clearTimers(false, true); armIdle(); } };
   const write = (res: ServerResponse, frame: string) => { if (res.writableEnded || res.destroyed) return drop(res); try { res.write(frame); } catch { drop(res); res.destroy(); } };
-  const readSnap = (): UiSnapshot => { const raw = options.getSnapshot(); return "stats" in raw ? raw : buildUiSnapshot(raw); };
+  const readSnap = async (): Promise<UiSnapshot> => { const raw = await options.getSnapshot(); return "stats" in raw ? raw : buildUiSnapshot(raw); };
   const pushAll = (ev: string, data: unknown) => { const f = formatSse(ev, data); for (const r of [...clients]) write(r, f); };
   const publish = (event: string, data: unknown) => {
     if (!server || clients.size === 0) return;
     pushAll(event, data);
-    if (!snapTimer && /^(?:roster|budget|swarm|lease)\.updated$/.test(event)) { snapTimer = setTimeout(() => { snapTimer = null; if (server && clients.size > 0) try { pushAll("snapshot", readSnap()); } catch {} }, 30); snapTimer.unref?.(); }
+    if (!snapTimer && /^(?:roster|budget|swarm|lease)\.updated$/.test(event)) {
+      snapTimer = setTimeout(() => { snapTimer = null; if (server && clients.size > 0) void readSnap().then((sn) => { if (server && clients.size > 0) pushAll("snapshot", sn); }).catch(() => {}); }, 30);
+      snapTimer.unref?.();
+    }
   };
 
-  const onRequest = (req: IncomingMessage, res: ServerResponse) => {
+  const onRequest = async (req: IncomingMessage, res: ServerResponse) => {
     const hdrs = req.headers as HeaderBag, clRaw = req.headers["content-length"];
     if (clRaw !== undefined) {
       const cl = Number(Array.isArray(clRaw) ? clRaw[0] : clRaw);
@@ -87,7 +97,9 @@ export function createUiController(options: UiOptions): UiController {
     const auth = verifyUiRequest(hdrs, port, token, { requireAuth: true });
     if (!auth.ok) return send(res, auth.status ?? 401, TEXT, auth.reason ?? "unauthorized");
     if (clients.size >= maxClients) return send(res, 503, TEXT, "max clients reached");
-    let snap: UiSnapshot; try { snap = readSnap(); } catch { return send(res, 500, TEXT, "snapshot unavailable"); }
+    let snap: UiSnapshot; try { snap = await readSnap(); } catch { return send(res, 500, TEXT, "snapshot unavailable"); }
+    if (!server || res.headersSent || res.writableEnded || res.destroyed || (req.destroyed && !req.complete) || res.socket?.destroyed) return;
+    if (clients.size >= maxClients) return send(res, 503, TEXT, "max clients reached");
     req.socket?.setTimeout?.(0); req.socket?.setNoDelay?.(true);
     res.writeHead(200, { ...UI_SECURITY_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive", "X-Accel-Buffering": "no" });
     clients.add(res); clearTimers(true, false);
@@ -113,7 +125,7 @@ export function createUiController(options: UiOptions): UiController {
     if (starting) return starting;
     if (closing) await closing;
     starting = new Promise<UiHandle>((resolve, reject) => {
-      const srv = http.createServer(onRequest);
+      const srv = http.createServer((req, res) => { void onRequest(req, res).catch(() => send(res, 500, TEXT, "internal error")); });
       srv.requestTimeout = 0; srv.keepAliveTimeout = 5_000; srv.headersTimeout = 10_000;
       const onErr = (err: Error) => { srv.off("error", onErr); try { srv.close(); } catch {} reject(err); };
       srv.once("error", onErr);

@@ -1,6 +1,6 @@
 {
   "name": "opencode-ultraswarm",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Lean, zero-dependency OpenCode v2 multi-agent swarm orchestration plugin with SQLite board, non-blocking wakeups, file leases, and opt-in git worktrees.",
   "license": "MIT",
   "repository": {
@@ -23,10 +23,12 @@
     ".": "./dist/index.js",
     "./server": "./dist/index.js",
     "./tui": { "import": "./dist/tui.js" },
+    "./gui-experimental": "./gui/plugin.toml",
     "./package.json": "./package.json"
   },
   "files": [
     "dist",
+    "gui",
     "README.md"
   ],
   "engines": {

@@ -292,11 +292,12 @@ test('P1-4: ctx.rpc zero-LLM toast bridge, headless fallback, <=4Hz changed coal
     assert.equal(toasts[0].payload.sessionID, 'c-r');
     assert.equal(toasts[0].payload.variant, 'info');
 
-    // When RPC toast emit rejects, notify returns false and falls back to synthetic
+    // When RPC toast emit rejects, notify returns false, drops active clients, and falls back to synthetic
     failToast = true;
     await host.invokeCommand('swarm', 'help', { sessionID: 'c-r' });
     assert.equal(host.calls.synthetic.length, syn0 + 1, 'failed RPC toast must fall back to synthetic');
     failToast = false;
+    assert.deepEqual(await host.callRpc('ping'), { ok: true });
 
     // Burst mutations coalesce to <= 4Hz (1 trailing changed event per 250ms)
     host.calls.rpcEvents.length = 0;
@@ -413,15 +414,18 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
     const entry = path.join(tmp, 'tui.mjs');
     fs.writeFileSync(entry, patched, 'utf8');
     const mod = await import(pathToFileURL(entry).href);
-    assert.equal(mod.default.id, 'opencode-ultraswarm:tui');
+    assert.equal(mod.default.id, 'opencode-ultraswarm.tui');
 
     const listeners = {};
     const dataListeners = {};
     const toasts = [];
     const navs = [];
     const snapReq = [];
+    const pingInputs = [];
+    const byeInputs = [];
     let slotCfg = null;
     let pingCalls = 0;
+    let byeCalls = 0;
     let themeReads = 0;
     let selectedText = '';
     let nextSnap = null;
@@ -430,10 +434,15 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
     const makeTheme = (mode) => ({
       text: {
         base: `${mode}-base`, muted: `${mode}-muted`,
-        action: { primary: { base: `${mode}-pri` } },
+        action: { primary: { base: `${mode}-pri`, selected: `${mode}-sel-pri` } },
         feedback: { success: { base: `${mode}-ok` }, warning: { base: `${mode}-warn` }, error: { base: `${mode}-err` }, info: { base: `${mode}-info` } },
       },
-      background: { selection: `${mode}-sel`, raised: { high: `${mode}-hov` } },
+      diff: {
+        text: { added: `${mode}-diff-add`, removed: `${mode}-diff-rem` },
+        lineNumber: { text: `${mode}-diff-ln` },
+      },
+      syntax: { function: `${mode}-syn-fn`, type: `${mode}-syn-type` },
+      background: { selection: `${mode}-sel`, raised: { high: `${mode}-hov`, max: `${mode}-hov-max` } },
       decrease: (c, n) => `${c}-d${n}`,
     });
     const [themeSig, setThemeSig] = createSignal(makeTheme('dark'));
@@ -470,7 +479,8 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
         rpc(def) {
           assert.equal(def.id, SWARM_RPC.id);
           return {
-            async ping() { pingCalls += 1; return { ok: true }; },
+            async ping(inp) { pingCalls += 1; pingInputs.push(inp); return { ok: true }; },
+            async bye(inp) { byeCalls += 1; byeInputs.push(inp); return { ok: true }; },
             async snapshot({ sessionID }) {
               snapReq.push(sessionID);
               if (sessionID === 's-late') return new Promise((r) => { resolveLateSnap = r; });
@@ -493,7 +503,8 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
       },
     });
 
-    assert.equal(pingCalls, 1, 'tui setup must ping() once so tuiSeen flips before sidebar renders');
+    assert.equal(pingCalls, 1, 'tui setup must ping() once so active client flips before sidebar renders');
+    assert.deepEqual(pingInputs[0], { client: 'tui' });
     assert.equal(themeReads, 0, 'ctx.theme must not be read eagerly in setup()');
     assert.deepEqual(Object.keys(dataListeners).sort(), ['global.disposed', 'server.connected']);
 
@@ -523,6 +534,7 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
     const mkSnap = (over = {}) => ({
       swarm: { id: 'sw_1', title: 'Auth & TUI polish', status: 'active', coordinatorSessionId: 's-1', createdAt: Date.now() - 12 * 60_000, maxMinutes: 45, tokensUsed: 142_000, maxTokens: 2_000_000, turnsUsed: 9, ...over.swarm },
       head: 42, budgetPct: 27, barriers: 1, unmerged: 2,
+      ...(over.barrierTargets ? { barrierTargets: over.barrierTargets } : {}),
       workers: over.workers ?? [
         { name: 'api', sessionId: 's-w1', state: 'working', model: 'anthropic/claude-sonnet-4-5-preview', turnsUsed: 4, workspace: 'worktree' },
         { name: 'tui', sessionId: 's-w2', state: 'waiting', model: 'deepseek/deepseek-v4.1-flash:free', turnsUsed: 2, workspace: 'worktree', mergedAt: Date.now() },
@@ -545,7 +557,7 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
     }
     const hdr = nodes.find((n) => typeof n.props.onMouseDown === 'function');
     assert.ok(hdr);
-    assert.match(nodeText(hdr), /^▼Swarm● active#42 · 1\/8$/);
+    assert.match(nodeText(hdr), /^▾Swarm● active#42 · 1\/8$/);
     assert.equal(hdr.children[1].props.attributes, 1);
     assert.equal(hdr.children[2].props.fg, 'dark-ok');
     assert.equal(nodeText(root).includes('← coord'), false, 'coord tab omits back link');
@@ -563,14 +575,25 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
     assert.ok(nodes.some((n) => nodeText(n) === 'net 1t inh'));
     assert.ok(nodes.some((n) => nodeText(n) === 'rl 1t inh'));
     assert.ok(nodes.some((n) => nodeText(n) === 'rst 1t inh'));
-    const probeRow = nodes.find((n) => n.tag === 'box' && typeof n.props.onMouseUp === 'function' && nodeText(n).includes('@probe'));
+    const workerRows = nodes.filter((n) => n.tag === 'box' && typeof n.props.onMouseUp === 'function' && /@[a-z]/.test(nodeText(n)));
+    assert.deepEqual(
+      workerRows.map((r) => nodeText(r.children[1]).replace(/^@/, '')),
+      ['api', 'probe', 'rlw', 'netw', 'rstw', 'tui', 'dead', 'done'],
+      'worker rows must be urgency-sorted without mutating snapshot',
+    );
+    const probeRow = workerRows.find((n) => nodeText(n).includes('@probe'));
+    assert.equal(nodeText(probeRow.children[0]), '◐');
     assert.equal(probeRow.children[0].props.fg, 'dark-err', 'billing_exhausted paused glyph uses error');
-    const netRow = nodes.find((n) => n.tag === 'box' && typeof n.props.onMouseUp === 'function' && nodeText(n).includes('@netw'));
+    const netRow = workerRows.find((n) => nodeText(n).includes('@netw'));
     assert.equal(netRow.children[0].props.fg, 'dark-warn', 'network_offline paused glyph uses warning');
-    const deadRow = nodes.find((n) => n.tag === 'box' && typeof n.props.onMouseUp === 'function' && nodeText(n).includes('@dead'));
+    const deadRow = workerRows.find((n) => nodeText(n).includes('@dead'));
+    assert.equal(nodeText(deadRow.children[0]), '×');
     assert.equal(deadRow.children[0].props.fg, 'dark-err', 'killed glyph uses error');
-    const doneRow = nodes.find((n) => n.tag === 'box' && typeof n.props.onMouseUp === 'function' && nodeText(n).includes('@done'));
+    assert.equal(deadRow.children[1].props.fg, 'dark-muted', 'killed @name must be dimmed');
+    const doneRow = workerRows.find((n) => nodeText(n).includes('@done'));
+    assert.equal(nodeText(doneRow.children[0]), '×');
     assert.equal(doneRow.children[0].props.fg, 'dark-muted', 'stopped glyph uses muted');
+    assert.equal(doneRow.children[1].props.fg, 'dark-muted', 'stopped @name must be dimmed');
 
     // Hover backgroundColor mutation (with child-crossing bounds guard) + left-button & selection guards
     const apiRow = nodes.find((n) => n.tag === 'box' && typeof n.props.onMouseUp === 'function' && nodeText(n).includes('@api'));
@@ -597,44 +620,51 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
     hdr.props.onMouseDown({ button: 0 });
     assert.equal(storeMutations, 1);
     assert.equal(openSig(), false);
-    assert.match(nodeText(root), /^▶Swarm● active#42 · 1\/8$/);
+    assert.match(nodeText(root), /^▸Swarm● active!4 · 2u#42 · 1\/8$/);
     root.children[0].props.onMouseDown({ button: 0 });
     assert.equal(openSig(), true);
 
-    // Worker tab shows ← coord & title + highlights current worker + live light-mode theme.decrease
+    // Worker tab shows full-row ← coord & title + active rail + live light-mode token remap
     navs.length = 0;
     setSidSig('s-w1');
     setModeSig('light');
     setThemeSig(makeTheme('light'));
     const wNodes = walkNodes(root);
+    const subRow = wNodes.find((n) => n.tag === 'box' && typeof n.props.onMouseUp === 'function' && nodeText(n).includes('← coord'));
+    assert.ok(subRow, '← coord navigation must live on the full sub row');
     const back = wNodes.find((n) => nodeText(n) === '← coord');
-    assert.ok(back && back.props.fg === 'light-pri');
+    assert.ok(back && back.props.fg === 'light-syn-fn');
     assert.ok(wNodes.some((n) => nodeText(n) === 'Auth & TUI polish' && n.props.truncate === true && n.props.wrapMode === 'none'));
-    assert.ok(wNodes.some((n) => nodeText(n) === '● active' && n.props.fg === 'light-ok-d3'), 'light mode darkens success via decrease(c, 3)');
-    assert.ok(wNodes.some((n) => nodeText(n) === 'wt✓' && n.props.fg === 'light-ok-d3'));
-    assert.ok(wNodes.some((n) => nodeText(n) === '· 2 unm' && n.props.fg === 'light-warn'), 'warning stays untouched (literal hex / desaturated step 300)');
-    back.props.onMouseUp({ button: 0 });
+    assert.ok(wNodes.some((n) => nodeText(n) === '● active' && n.props.fg === 'light-diff-add'), 'light mode uses diff.text.added for success');
+    assert.ok(wNodes.some((n) => nodeText(n) === 'wt✓' && n.props.fg === 'light-diff-add'));
+    assert.ok(wNodes.some((n) => nodeText(n) === '· 2 unm' && n.props.fg === 'light-syn-type'), 'light mode uses syntax.type for warning');
+    subRow.props.onMouseUp({ button: 0 });
     assert.deepEqual(navs, [{ type: 'session', sessionID: 's-1' }]);
     const curApi = wNodes.find((n) => n.tag === 'box' && typeof n.props.onMouseUp === 'function' && nodeText(n).includes('@api'));
+    assert.equal(curApi.props.paddingLeft, 0);
     assert.equal(curApi.props.backgroundColor, 'light-sel');
-    assert.equal(curApi.children[1].props.fg, 'light-pri');
-    assert.equal(curApi.children[1].props.attributes, 1);
+    assert.equal(nodeText(curApi.children[0]), '▸');
+    assert.equal(curApi.children[0].props.fg, 'light-syn-fn');
+    assert.equal(curApi.children[2].props.fg, 'light-syn-fn');
+    assert.equal(curApi.children[2].props.attributes, 1);
 
-    // Paused swarm pauseReason tag + >=80% warning & >=100% error budget gauge colors
-    listeners.changed({ data: { sessionID: 's-w1', snapshot: mkSnap({ swarm: { status: 'paused', pauseReason: 'network_offline', tokensUsed: 1_600_000 } }) } });
+    // Paused swarm pauseReason tag + barrier pulse + >=80% warning & >=100% error budget gauge colors
+    listeners.changed({ data: { sessionID: 's-w1', snapshot: mkSnap({ swarm: { status: 'paused', pauseReason: 'network_offline', tokensUsed: 1_600_000 }, barrierTargets: ['api', 'tui'] }) } });
     assert.match(nodeText(root), /● paused net/);
-    assert.ok(walkNodes(root).some((n) => n.tag === 'box' && nodeText(n) === '━━━━─' && n.children[0].props.fg === 'light-warn' && n.children[1].props.fg === 'light-muted'));
+    assert.ok(walkNodes(root).some((n) => n.tag === 'box' && nodeText(n) === 'wait:@api, @tui'));
+    assert.ok(walkNodes(root).some((n) => n.tag === 'box' && nodeText(n) === '━━━━─' && n.children[0].props.fg === 'light-syn-type' && n.children[1].props.fg === 'light-diff-ln'));
     listeners.changed({ data: { sessionID: 's-w1', snapshot: mkSnap({ swarm: { tokensUsed: 2_500_000 } }) } });
-    assert.ok(walkNodes(root).some((n) => n.tag === 'box' && nodeText(n) === '━━━━━' && n.children.length === 1 && n.children[0].props.fg === 'light-err'));
+    assert.ok(walkNodes(root).some((n) => n.tag === 'box' && nodeText(n) === '━━━━━' && n.children.length === 1 && n.children[0].props.fg === 'light-diff-rem'));
 
     // R6 resync: server.connected, global.disposed, changed "*", and null snapshot clears stale snap
+    // pingCalls is 5 here: 1 mount ping + 4 non-empty toast ack pings
     await sleep(10);
     snapReq.length = 0;
     nextSnap = null;
     listeners.changed({ data: { sessionID: 's-w1', snapshot: mkSnap() } });
     assert.equal(root.props.visible, true);
     dataListeners['global.disposed']();
-    assert.equal(pingCalls, 1, 'global.disposed clears fetched without pinging');
+    assert.equal(pingCalls, 5, 'global.disposed clears fetched without pinging');
     setSidSig('s-1');
     setSidSig('s-w1');
     await sleep(10);
@@ -644,17 +674,20 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
     assert.equal(root.props.visible, true);
     dataListeners['server.connected']();
     await sleep(10);
-    assert.equal(pingCalls, 2);
+    assert.equal(pingCalls, 6);
     assert.deepEqual(snapReq, ['s-w1']);
     assert.equal(root.props.visible, false, 'null snapshot clears stale state');
     listeners.changed({ data: { sessionID: '*', snapshot: null } });
     await sleep(10);
-    assert.equal(pingCalls, 3);
+    assert.equal(pingCalls, 7);
     assert.deepEqual(snapReq, ['s-w1', 's-w1']);
 
-    // In-flight snapshot + dispose cleanup
+    // In-flight snapshot + dispose cleanup (bye called once, idempotent)
     const lateRoot = slotCfg.render({ sessionID: 's-late' });
     await dispose();
+    await dispose();
+    assert.equal(byeCalls, 1, 'dispose must call rpc.bye once');
+    assert.deepEqual(byeInputs[0], { client: 'tui' });
     resolveLateSnap?.(mkSnap({ swarm: { id: 'sw_x', title: 'x', coordinatorSessionId: 's-late' }, workers: [] }));
     await sleep(10);
     assert.equal(lateRoot.children.length, 0);
@@ -674,7 +707,7 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
     hListeners.changed({ data: { sessionID: 'h-1', snapshot: mkSnap({ swarm: { coordinatorSessionId: 'h-1' }, workers: [] }) } });
     assert.equal(hRoot.props.visible, true);
     walkNodes(hRoot).find((n) => typeof n.props.onMouseDown === 'function').props.onMouseDown();
-    assert.match(nodeText(hRoot), /^▶Swarm/);
+    assert.match(nodeText(hRoot), /^▸Swarm/);
     await hDispose();
   } finally {
     delete globalThis.__usTrack;
