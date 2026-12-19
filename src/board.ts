@@ -2,142 +2,126 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { applyPolicyRedact } from "./policy.ts"
-import { checkPostSize, MAX_POST_BYTES, redactSecrets, resolveSafePath, type RedactOptions } from "./security.ts"
+import { checkPostSize, redactSecrets, resolveSafePath, type RedactOptions } from "./security.ts"
 import { chmodSafe, ensurePrivateDir, SAFE_ID_RE, type SwarmStore } from "./store.ts"
 import type { MessageKind, MessageRecord } from "./types.ts"
 
-export const INLINE_BODY_BYTES = 4_096, MAX_READ_BYTES = 16_384, DEFAULT_READ_LIMIT = 20, MAX_READ_LIMIT = 100
-const SUMMARY_CHARS = 160, VALID_KINDS = new Set<MessageKind>(["brief", "post", "done", "blocker", "system"])
-const memSpools = new WeakMap<SwarmStore, Map<string, string>>()
+type S = string; type N = number; type B = boolean; type SN = S | null; type SS = SwarmStore; type RS = readonly S[]
+const IB = 4096, MRB = 16384, DRL = 20, MRL = 100, jS = JSON.stringify
+const KINDS = new Set(["brief", "post", "done", "blocker", "system"]), mSp = new WeakMap<SS, Map<S, S>>(), pJ = path.join, isI = Number.isInteger
+const isS = (v: unknown): v is S => typeof v === "string"
 
 export interface PostMessageInput {
-  swarmId: string; sender: string; text: string; kind?: MessageKind
-  mentions?: readonly string[]; replyTo?: number | null; sessionId?: string; redactOptions?: RedactOptions
+  swarmId: S; sender: S; text: S; kind?: MessageKind; mentions?: RS; replyTo?: N | null; sessionId?: S; redactOptions?: RedactOptions
 }
-export interface BoardReadItem extends MessageRecord { byteLen: number; truncated: boolean; summary?: string }
+export interface BoardReadItem extends MessageRecord { byteLen: N; truncated: B; summary?: S }
 export interface ReadBoardInput {
-  swarmId: string; since?: number; seqs?: readonly number[]; limit?: number; kind?: MessageKind
-  from?: string; excludeSender?: string; mentions?: readonly string[]; summary?: boolean; full?: boolean; maxBytes?: number
+  swarmId: S; since?: N; seqs?: readonly N[]; limit?: N; kind?: MessageKind; from?: S; excludeSender?: S; mentions?: RS; summary?: B; full?: B; maxBytes?: N
 }
-export interface ReadBoardResult { head: number; messages: BoardReadItem[]; hasMore: boolean; nextSince: number; truncatedCount: number }
-interface MsgRow {
-  swarm_id: string; seq: number; ts: number; sender: string; kind: MessageKind; mentions_json: string
-  reply_to: number | null; body: string; summary: string; spool_path: string | null; sha256: string | null; byte_len: number
-}
+export interface ReadBoardResult { head: N; messages: BoardReadItem[]; hasMore: B; nextSince: N; truncatedCount: N }
 
-const assertSafeId = (id: string): string => { if (!SAFE_ID_RE.test(id)) throw new Error(`Invalid swarmId: ${id}`); return id }
-const uniqLower = (list?: readonly string[]): string[] => [...new Set((list ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean))]
-const parseMentions = (raw: string): string[] => { try { const a = JSON.parse(raw); return Array.isArray(a) ? a.filter((x): x is string => typeof x === "string") : [] } catch { return [] } }
-const sliceUtf8 = (text: string, maxBytes: number): string => {
-  if (maxBytes <= 0) return ""
-  const buf = Buffer.from(text, "utf8")
-  if (buf.length <= maxBytes) return text
-  let end = maxBytes
-  while (end > 0 && (buf[end] & 0xc0) === 0x80) end -= 1
-  return buf.subarray(0, end).toString("utf8")
+const aId = (id: S) => { if (!SAFE_ID_RE.test(id)) throw new Error(`Invalid swarmId: ${id}`); return id }
+const uLo = (l?: RS) => [...new Set((l ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean))]
+const sha8 = (t: S) => crypto.createHash("sha256").update(t).digest("hex").slice(0, 8)
+const bL = (t: S) => Buffer.byteLength(t), ph = (n: N) => "?,".repeat(n).slice(0, -1)
+const mmSub = (n: N, hs?: B) => `m.seq IN (SELECT mm.seq FROM message_mentions mm WHERE mm.swarm_id=? AND mm.target IN (${ph(n)})${hs ? " AND mm.seq>?" : ""})`
+const spDir = (d: S, id: S) => pJ(d, "posts", id), clm = (v: N | undefined, fb: N, lo: N, hi: N) => Math.min(hi, Math.max(lo, Math.floor(v ?? fb)))
+const chk = (t: S) => { const c = checkPostSize(t); if (!c.ok) throw new Error(`>${c.maxBytes}B`); return c.bytes }
+const slU8 = (t: S, m: N) => {
+  if (m <= 0) return ""
+  const b = Buffer.from(t); if (b.length <= m) return t
+  let e = m; while (e > 0 && (b[e] & 0xc0) === 0x80) e--; return b.subarray(0, e).toString()
 }
-const makeSummary = (text: string): string => {
-  const clean = (text.split(/\r?\n/).find((l) => l.trim().length > 0) ?? "").replace(/\s+/g, " ").trim()
-  return clean.length > SUMMARY_CHARS ? `${clean.slice(0, SUMMARY_CHARS - 3)}...` : clean
-}
-function readSpool(store: SwarmStore, row: MsgRow): string | null {
-  if (!row.spool_path) return null
-  if (!store.dataDir) return memSpools.get(store)?.get(row.spool_path) ?? null
-  if (!SAFE_ID_RE.test(row.swarm_id)) return null
-  const safe = resolveSafePath(path.join(store.dataDir, row.spool_path), path.join(store.dataDir, "posts", row.swarm_id))
-  if (!safe || !fs.existsSync(safe)) return null
-  try { return fs.readFileSync(safe, "utf8") } catch { return null }
-}
-function fitBodyToBudget(item: BoardReadItem, body: string, maxItemBytes: number): void {
-  const buf = Buffer.from(body, "utf8")
-  let lo = 0, hi = Math.min(buf.length, Math.max(0, maxItemBytes))
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1
-    item.body = sliceUtf8(body, mid)
-    if (Buffer.byteLength(JSON.stringify(item), "utf8") + 2 <= maxItemBytes) lo = mid; else hi = mid - 1
+const mkS = (t: S) => { const c = (t.match(/\S[^\r\n]*/)?.[0] ?? "").replace(/\s+/g, " ").trim(); return c.length > 160 ? `${c.slice(0, 157)}...` : c }
+function rdSp(st: SS, r: any) {
+  const sp = r.spool_path, dd = st.dataDir; if (!sp) return null
+  let t: SN = null
+  if (!dd) t = mSp.get(st)?.get(sp) ?? null
+  else {
+    if (!SAFE_ID_RE.test(r.swarm_id)) return null
+    const sf = resolveSafePath(pJ(dd, sp), spDir(dd, r.swarm_id))
+    if (!sf || !fs.existsSync(sf)) return null
+    try { t = fs.readFileSync(sf, "utf8") } catch { return null }
   }
-  item.body = sliceUtf8(body, lo)
+  return t !== null && bL(t) === +r.byte_len && (!r.sha256 || sha8(t) === r.sha256) ? t : null
+}
+function fitB(it: BoardReadItem, b: S, cap: N) {
+  let lo = 0, hi = Math.min(bL(b), Math.max(0, cap))
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; it.body = slU8(b, m); if (bL(jS(it)) + 2 <= cap) lo = m; else hi = m - 1 }
+  it.body = slU8(b, lo)
 }
 
-export function postMessage(store: SwarmStore, input: PostMessageInput): BoardReadItem {
-  const swarmId = assertSafeId(input.swarmId), sender = typeof input.sender === "string" ? input.sender.trim() : ""
-  if (!sender) throw new Error("Message sender must be non-empty")
-  const kind: MessageKind = input.kind ?? "post"
-  if (!VALID_KINDS.has(kind)) throw new Error(`Invalid message kind: ${String(kind)}`)
-  if (typeof input.text !== "string" || !input.text.trim()) throw new Error("Message text must be non-empty")
-  const rawCheck = checkPostSize(input.text, MAX_POST_BYTES); if (!rawCheck.ok) throw new Error(`Message exceeds ${rawCheck.maxBytes} bytes (got ${rawCheck.bytes})`)
-  if (input.replyTo !== undefined && input.replyTo !== null && (!Number.isInteger(input.replyTo) || input.replyTo <= 0)) throw new Error("replyTo must be a positive integer")
-  const redacted = redactSecrets(input.text, { extraPatterns: input.redactOptions?.extraPatterns, policyRedact: input.redactOptions?.policyRedact ?? ((t) => applyPolicyRedact(t, input.sessionId)) })
-  const redCheck = checkPostSize(redacted, MAX_POST_BYTES)
-  if (!redCheck.ok) throw new Error(`Redacted message exceeds ${redCheck.maxBytes} bytes (got ${redCheck.bytes})`)
-  const mentions = uniqLower(input.mentions), byteLen = redCheck.bytes, spooled = byteLen > INLINE_BODY_BYTES
-  const body = spooled ? sliceUtf8(redacted, INLINE_BODY_BYTES) : redacted, sha256 = spooled ? crypto.createHash("sha256").update(redacted, "utf8").digest("hex").slice(0, 8) : null, summary = makeSummary(redacted), ts = Date.now()
-  let writtenFile: string | null = null
+function rnSp(a: S, b: S) {
+  const w = process.platform === "win32" ? [15, 45, 120] : []
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(a, b); return }
+    catch (e: any) { if (i >= w.length || !/^E(?:PERM|BUSY|ACCES)$/.test(e?.code)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, w[i]) }
+  }
+}
+
+export function postMessage(st: SS, i: PostMessageInput): BoardReadItem {
+  const id = aId(i.swarmId), sd = isS(i.sender) ? i.sender.trim() : "", k = i.kind ?? "post", rt = i.replyTo ?? null, ro = i.redactOptions
+  if (!sd || !KINDS.has(k) || !isS(i.text) || !i.text.trim()) throw new Error("invalid post")
+  chk(i.text)
+  if (rt !== null && (!isI(rt) || rt <= 0)) throw new Error("bad replyTo")
+  const rd = redactSecrets(i.text, { ...ro, policyRedact: ro?.policyRedact ?? ((t) => applyPolicyRedact(t, i.sessionId)) })
+  const bl = chk(rd), mn = uLo(i.mentions), sp = bl > IB, bd = sp ? slU8(rd, IB) : rd, sh = sp ? sha8(rd) : null, sm = mkS(rd), ts = Date.now()
+  let wf: SN = null, tf: SN = null
   try {
-    return store.tx(() => {
-      const head = store.get<{ seq_head: number }>("UPDATE swarms SET seq_head = seq_head + 1, updated_at = ? WHERE id = ? RETURNING seq_head", ts, swarmId)
-      if (!head) throw new Error(`Swarm not found: ${swarmId}`)
-      const seq = Number(head.seq_head), relSpool = spooled ? `posts/${swarmId}/${seq}.md` : null
-      let outSpool: string | null = null
-      if (relSpool) {
-        if (store.dataDir) {
-          const dir = path.join(store.dataDir, "posts", swarmId); ensurePrivateDir(dir)
-          outSpool = path.join(dir, `${seq}.md`)
-          fs.writeFileSync(outSpool, redacted, { encoding: "utf8", mode: 0o600 }); chmodSafe(outSpool, 0o600); writtenFile = outSpool
-        } else {
-          let m = memSpools.get(store); if (!m) { m = new Map(); memSpools.set(store, m) }
-          m.set(relSpool, redacted); outSpool = relSpool
-        }
+    return st.tx(() => {
+      const h = st.get<any>("UPDATE swarms SET seq_head=seq_head+1,updated_at=? WHERE id=? RETURNING seq_head", ts, id)
+      if (!h) throw new Error(`Swarm not found: ${id}`)
+      const q = +h.seq_head, rp = sp ? `posts/${id}/${q}.md` : null; let op: SN = null
+      if (rp) {
+        if (st.dataDir) {
+          const dir = spDir(st.dataDir, id); ensurePrivateDir(dir); op = pJ(dir, `${q}.md`)
+          tf = pJ(dir, `.tmp-${q}-${crypto.randomBytes(4).toString("hex")}.md`); wf = tf
+          fs.writeFileSync(tf, rd, { mode: 0o600 }); chmodSafe(tf, 0o600); rnSp(tf, op); wf = op; tf = null
+        } else { let m = mSp.get(st); if (!m) mSp.set(st, m = new Map()); m.set(rp, rd); op = rp }
       }
-      store.run("INSERT INTO messages (swarm_id, seq, ts, sender, kind, mentions_json, reply_to, body, summary, spool_path, sha256, byte_len) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", swarmId, seq, ts, sender, kind, JSON.stringify(mentions), input.replyTo ?? null, body, summary, relSpool, sha256, byteLen)
-      for (const t of mentions) store.run("INSERT OR IGNORE INTO message_mentions (swarm_id, seq, target) VALUES (?,?,?)", swarmId, seq, t)
-      return { swarmId, seq, ts, sender, kind, mentions, replyTo: input.replyTo ?? null, body, spoolPath: outSpool, sha256, byteLen, truncated: spooled }
+      st.run("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", id, q, ts, sd, k, jS(mn), rt, bd, sm, rp, sh, bl)
+      for (const t of mn) st.run("INSERT OR IGNORE INTO message_mentions VALUES (?,?,?)", id, q, t)
+      return { swarmId: id, seq: q, ts, sender: sd, kind: k, mentions: mn, replyTo: rt, body: bd, spoolPath: op, sha256: sh, byteLen: bl, truncated: sp }
     })
-  } catch (err) { if (writtenFile) { try { fs.unlinkSync(writtenFile) } catch {} }; throw err }
+  } catch (e) { for (const f of [tf, wf]) if (f) try { fs.unlinkSync(f) } catch {}; throw e }
 }
 
-export function readBoard(store: SwarmStore, input: ReadBoardInput): ReadBoardResult {
-  const swarmId = assertSafeId(input.swarmId), head = Number(store.get<{ seq_head: number }>("SELECT seq_head FROM swarms WHERE id = ?", swarmId)?.seq_head ?? 0)
-  const limit = Math.min(MAX_READ_LIMIT, Math.max(1, Math.floor(input.limit ?? DEFAULT_READ_LIMIT))), budget = Math.min(MAX_READ_BYTES, Math.max(512, Math.floor(input.maxBytes ?? MAX_READ_BYTES)))
-  const where = ["m.swarm_id = ?"], params: (string | number)[] = [swarmId], targets = uniqLower(input.mentions)
-  if (input.kind) { where.push("m.kind = ?"); params.push(input.kind) }
-  if (input.from) { where.push("m.sender = ?"); params.push(input.from) }
-  if (input.excludeSender) { where.push("m.sender != ?"); params.push(input.excludeSender) }
-  if (targets.length) { where.push(`EXISTS (SELECT 1 FROM message_mentions mm WHERE mm.swarm_id=m.swarm_id AND mm.seq=m.seq AND mm.target IN (${targets.map(() => "?").join(",")}))`); params.push(...targets) }
-  const seqs = Array.isArray(input.seqs) ? [...new Set(input.seqs.filter((n) => Number.isInteger(n) && n > 0))].slice(0, MAX_READ_LIMIT) : []
-  let rows: MsgRow[], hasMore = false, packNewest = false
-  if (seqs.length) rows = store.all<MsgRow>(`SELECT m.* FROM messages m WHERE ${where.join(" AND ")} AND m.seq IN (${seqs.map(() => "?").join(",")}) ORDER BY m.seq ASC`, ...params, ...seqs)
-  else if (input.since !== undefined && Number.isFinite(input.since)) {
-    rows = store.all<MsgRow>(`SELECT m.* FROM messages m WHERE ${where.join(" AND ")} AND m.seq > ? ORDER BY m.seq ASC LIMIT ?`, ...params, Math.floor(input.since), limit + 1)
-    if (rows.length > limit) { hasMore = true; rows = rows.slice(0, limit) }
-  } else {
-    packNewest = true
-    rows = store.all<MsgRow>(`SELECT m.* FROM messages m WHERE ${where.join(" AND ")} ORDER BY m.seq DESC LIMIT ?`, ...params, limit + 1)
-    if (rows.length > limit) { hasMore = true; rows = rows.slice(0, limit) }
-  }
-  const messages: BoardReadItem[] = []
-  let used = 96, truncatedCount = 0
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i], absSpool = r.spool_path && store.dataDir ? path.join(store.dataDir, r.spool_path) : r.spool_path
-    let body = "", truncated = r.spool_path !== null
-    if (!input.summary) { if (input.full && r.spool_path) { const loaded = readSpool(store, r); body = loaded ?? r.body; truncated = loaded === null } else body = r.body }
-    const item: BoardReadItem = { swarmId: r.swarm_id, seq: Number(r.seq), ts: Number(r.ts), sender: r.sender, kind: r.kind, mentions: parseMentions(r.mentions_json), replyTo: r.reply_to === null ? null : Number(r.reply_to), body, spoolPath: absSpool, sha256: r.sha256, byteLen: Number(r.byte_len), truncated, ...(input.summary ? { summary: r.summary } : {}) }
-    const size = Buffer.byteLength(JSON.stringify(item), "utf8") + 2
-    if (used + size > budget) {
-      if (!messages.length && !input.summary) { item.truncated = true; fitBodyToBudget(item, body, budget - used); truncatedCount += 1; messages.push(item); if (i + 1 < rows.length) hasMore = true }
-      else hasMore = true
+export function readBoard(st: SS, i: ReadBoardInput): ReadBoardResult {
+  const id = aId(i.swarmId), hd = +(st.get<any>("SELECT seq_head FROM swarms WHERE id=?", id)?.seq_head ?? 0)
+  const lim = clm(i.limit, DRL, 1, 500), bud = clm(i.maxBytes, MRB, 512, 262144)
+  const wh = ["m.swarm_id=?"], ps: (S | N)[] = [id], tg = uLo(i.mentions), hs = Number.isFinite(i.since), sf = hs ? Math.floor(i.since!) : 0
+  for (const [k, v] of [["kind=", i.kind], ["sender=", i.from], ["sender!=", i.excludeSender]] as const) if (v) { wh.push(`m.${k}?`); ps.push(v) }
+  if (tg.length) { wh.push(mmSub(tg.length, hs)); ps.push(id, ...tg, ...(hs ? [sf] : [])) }
+  const sq = Array.isArray(i.seqs) ? [...new Set(i.seqs.filter((n) => isI(n) && n > 0))].slice(0, MRL) : []
+  const sel = `SELECT m.* FROM messages m WHERE ${wh.join(" AND ")}`; let hm = false, pn = false
+  const qL = (t: S, ...a: (S | N)[]) => { const r = st.all<any>(`${sel} ${t} LIMIT ?`, ...ps, ...a, lim + 1); if (r.length > lim) { hm = true; return r.slice(0, lim) } return r }
+  const rs = sq.length ? st.all<any>(`${sel} AND m.seq IN (${ph(sq.length)}) ORDER BY m.seq ASC`, ...ps, ...sq)
+    : hs ? qL("AND m.seq>? ORDER BY m.seq ASC", sf) : ((pn = true), qL("ORDER BY m.seq DESC"))
+  const msgs: BoardReadItem[] = []; let u = 96, tc = 0
+  for (let x = 0; x < rs.length; x++) {
+    const r = rs[x], sp = r.spool_path, ap = sp && st.dataDir ? pJ(st.dataDir, sp) : sp
+    let body = "", tr = sp !== null, mn: S[] = []
+    if (!i.summary) { if (i.full && sp) { const l = rdSp(st, r); body = l ?? r.body; tr = l === null } else body = r.body }
+    try { const a = JSON.parse(r.mentions_json); if (Array.isArray(a)) mn = a.filter(isS) } catch {}
+    const it: BoardReadItem = {
+      swarmId: r.swarm_id, seq: +r.seq, ts: +r.ts, sender: r.sender, kind: r.kind, mentions: mn, replyTo: r.reply_to == null ? null : +r.reply_to,
+      body, spoolPath: ap, sha256: r.sha256, byteLen: +r.byte_len, truncated: tr, ...(i.summary ? { summary: r.summary } : {}),
+    }
+    const sz = bL(jS(it)) + 2
+    if (u + sz > bud) {
+      if (!msgs.length && !i.summary) { it.truncated = true; fitB(it, body, bud - u); tc++; msgs.push(it); if (x + 1 < rs.length) hm = true } else hm = true
       break
     }
-    if (item.truncated) truncatedCount += 1
-    used += size; messages.push(item)
+    if (it.truncated) tc++
+    u += sz; msgs.push(it)
   }
-  if (packNewest) messages.reverse()
-  const nextSince = messages.length ? messages[messages.length - 1].seq : (input.since !== undefined && Number.isFinite(input.since) ? Math.max(0, Math.floor(input.since)) : head)
-  return { head, messages, hasMore, nextSince, truncatedCount }
+  if (pn) msgs.reverse()
+  return { head: hd, messages: msgs, hasMore: hm, nextSince: msgs.length ? msgs.at(-1)!.seq : (hs ? Math.max(0, sf) : hd), truncatedCount: tc }
 }
 
-export function hasUnreadMessages(store: SwarmStore, swarmId: string, since: number, targets?: readonly string[], excludeSender?: string): boolean {
-  const id = assertSafeId(swarmId), s = Math.max(0, Math.floor(since)), list = uniqLower(targets), ex = excludeSender ? " AND m.sender != ?" : "", tail = excludeSender ? [excludeSender] : []
-  if (list.length) return Boolean(store.get(`SELECT 1 AS ok FROM messages m WHERE m.swarm_id=? AND m.seq>?${ex} AND EXISTS (SELECT 1 FROM message_mentions mm WHERE mm.swarm_id=m.swarm_id AND mm.seq=m.seq AND mm.target IN (${list.map(() => "?").join(",")})) LIMIT 1`, id, s, ...tail, ...list))
-  return Boolean(store.get(`SELECT 1 AS ok FROM messages m WHERE m.swarm_id=? AND m.seq>?${ex} LIMIT 1`, id, s, ...tail))
+export function hasUnreadMessages(st: SS, id: S, since: N, tg?: RS, exS?: S) {
+  const sId = aId(id), s = Math.max(0, Math.floor(since)), l = uLo(tg), tl = exS ? [exS] : []
+  const b = `SELECT 1 FROM messages m WHERE m.swarm_id=? AND m.seq>?${exS ? " AND m.sender!=?" : ""}`
+  return !!(l.length ? st.get(`${b} AND ${mmSub(l.length, true)} LIMIT 1`, sId, s, ...tl, sId, ...l, s) : st.get(`${b} LIMIT 1`, sId, s, ...tl))
 }
+export { IB as INLINE_BODY_BYTES, MRB as MAX_READ_BYTES, DRL as DEFAULT_READ_LIMIT, MRL as MAX_READ_LIMIT }

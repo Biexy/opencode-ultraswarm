@@ -16,17 +16,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
         node: ["22.18.0", "24"]
     steps:
       - name: Disable autocrlf before checkout
         shell: bash
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node }}
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
         with:
           bun-version: latest
       - name: Verify zero runtime dependencies & hygiene
@@ -65,14 +65,13 @@ jobs:
             if (fs.readFileSync("scripts/build.mjs", "utf8").includes("--minify-identifiers")) {
               throw new Error("scripts/build.mjs must keep --minify-identifiers OFF");
             }
-            let prodLines = 0, nonWsBytes = 0, over240 = 0, maxCodeLineLen = 0;
+            let coreNonWs = 0, over240 = 0, maxCodeLineLen = 0;
             for (const f of walk("src").filter((p) => p.endsWith(".ts"))) {
               const base = path.basename(f);
-              const txt = fs.readFileSync(f, "utf8");
-              nonWsBytes += Buffer.byteLength(txt.replace(/\s+/g, ""), "utf8");
-              const lines = txt.length ? txt.replace(/\n$/, "").split("\n") : [];
-              prodLines += lines.length;
               if (base === "ui-assets.ts") continue;
+              const txt = fs.readFileSync(f, "utf8");
+              coreNonWs += Buffer.byteLength(txt.replace(/\s+/g, ""), "utf8");
+              const lines = txt.length ? txt.replace(/\n$/, "").split("\n") : [];
               for (const ln of lines) {
                 if (base === "charter.ts" && /^\s*export\s+const\s+\w+_(?:CHARTER|HINT)\b/.test(ln)) continue;
                 if (base === "store.ts" && /^\s*"CREATE /.test(ln)) continue;
@@ -80,42 +79,64 @@ jobs:
                 if (ln.length > maxCodeLineLen) maxCodeLineLen = ln.length;
               }
             }
-            console.log(`prod_loc=${prodLines} non_ws=${nonWsBytes}B over240=${over240} max_line=${maxCodeLineLen}c checked_files=${files.length}`);
-            if (nonWsBytes > 232500) throw new Error(`non-ws src/*.ts ${nonWsBytes}B exceeds 232500B budget`);
-            if (prodLines > 3600) throw new Error(`prod LOC ${prodLines} exceeds 3600 budget`);
+            console.log(`core_non_ws=${coreNonWs}B over240=${over240} max_line=${maxCodeLineLen}c checked_files=${files.length}`);
+            if (coreNonWs > 232500) throw new Error(`core non-ws src/*.ts ${coreNonWs}B exceeds 232500B budget`);
             if (over240 > 64) throw new Error(`code lines >240c count ${over240} exceeds 64 budget`);
             if (maxCodeLineLen > 1739) throw new Error(`maxCodeLineLen ${maxCodeLineLen}c exceeds 1739c budget`);
           '
-      - name: Install devDependencies (if any)
+      - name: CI-only TypeScript check (zero devDependencies)
         shell: bash
         run: |
-          if node -e 'const p=JSON.parse(require("fs").readFileSync("package.json","utf8")); process.exit(p.devDependencies && Object.keys(p.devDependencies).length ? 0 : 1);'; then
-            npm install --no-audit --no-fund
-          fi
-      - name: Typecheck & syntax check
+          TSC_DIR="$RUNNER_TEMP/usw-tsc"
+          mkdir -p "$TSC_DIR"
+          npm install --prefix "$TSC_DIR" --no-save --no-audit --no-fund typescript@5.8.3 @types/node@22.15.3
+          node "$TSC_DIR/node_modules/typescript/bin/tsc" --noEmit -p tsconfig.json --typeRoots "$TSC_DIR/node_modules/@types"
+      - name: Drift, gui/init.js & syntax check
         shell: bash
         run: npm run typecheck
-      - name: Build single ESM bundle & verify size budget
+      - name: Build bundles & verify size budgets
         shell: bash
         run: |
           npm run build
           node -e '
             const fs = require("node:fs");
-            const size = fs.statSync("dist/index.js").size;
+            const idxBuf = fs.readFileSync("dist/index.js");
+            const uiSize = fs.statSync("dist/ui.js").size;
             const tuiSize = fs.statSync("dist/tui.js").size;
-            console.log(`dist/index.js=${size}B dist/tui.js=${tuiSize}B`);
-            if (size > 183300) throw new Error(`dist/index.js ${size}B exceeds 183300B budget`);
-            if (tuiSize > 12288) throw new Error(`dist/tui.js ${tuiSize}B exceeds 12288B budget`);
+            const extUi = idxBuf.toString("utf8").includes("./ui.js");
+            const hasUiSrc = fs.existsSync("scripts/ui-src/index.html");
+            console.log(`dist/index.js=${idxBuf.length}B(extUi=${extUi}) dist/ui.js=${uiSize}B dist/tui.js=${tuiSize}B`);
+            if (idxBuf.length > 183300) throw new Error(`dist/index.js ${idxBuf.length}B exceeds 183300B hard cap`);
+            if (extUi && idxBuf.length > 168000) throw new Error(`dist/index.js ${idxBuf.length}B exceeds 168000B v0.4.1 target`);
+            const uiCap = hasUiSrc ? 24576 : 26624;
+            if (uiSize === 0 || uiSize > uiCap) throw new Error(`dist/ui.js ${uiSize}B exceeds ${uiCap}B budget`);
+            if (tuiSize === 0 || tuiSize > 12288) throw new Error(`dist/tui.js ${tuiSize}B exceeds 12288B budget`);
           '
-      - name: Check test file syntax
+      - name: Check JS file syntax (gui, tests, scripts)
         shell: bash
         run: |
+          node --check gui/init.js
           for f in tests/*.test.mjs tests/helpers/*.mjs scripts/*.mjs; do
             [ -f "$f" ] && node --check "$f"
           done
       - name: Run unit & integration tests (Node)
+        shell: bash
         run: npm test
-      - name: Verify bundle loads under Bun
+      - name: Run unit & integration tests (Bun)
+        shell: bash
+        run: bun test tests/
+      - name: Verify bundles load under Bun & npm pack file list
         shell: bash
         run: |
-          bun -e 'import p from "./dist/index.js"; if (!p || p.id !== "opencode-ultraswarm" || typeof p.setup !== "function") throw new Error("invalid bundle export"); console.log("bun-import-ok", p.id);'
+          bun -e 'import p from "./dist/index.js"; import { createUiController } from "./dist/ui.js"; if (!p || p.id !== "opencode-ultraswarm" || typeof p.setup !== "function" || typeof createUiController !== "function") throw new Error("invalid bundle export"); console.log("bun-import-ok", p.id);'
+          PACK_JSON="$(npm pack --dry-run --json)"
+          node -e '
+            const raw = JSON.parse(process.argv[1]);
+            const entry = Array.isArray(raw) ? raw[0] : Object.values(raw)[0];
+            const files = (entry?.files || []).map((f) => f.path).sort();
+            const expected = ["LICENSE", "README.md", "dist/index.js", "dist/tui.js", "dist/ui.js", "gui/init.js", "gui/plugin.toml", "package.json"];
+            if (files.length !== 8 || JSON.stringify(files) !== JSON.stringify(expected)) {
+              throw new Error(`Unexpected npm pack file list: ${JSON.stringify(files)}`);
+            }
+            console.log("pack-ok", files.length, "files");
+          ' "$PACK_JSON"

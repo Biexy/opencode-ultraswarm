@@ -18,15 +18,20 @@ import { createTempGitRepo, gitSync } from './helpers/git-fixture.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const parseRes = (r) => JSON.parse(r.content);
 
-test('P0-1: UI_ASSETS_BYTES matches exact sum and dist/index.js does not double-inline UI assets', () => {
+test('P0-1: UI_ASSETS_BYTES matches exact sum and dist/index.js externalizes UI into dist/ui.js', () => {
   const expected = Buffer.byteLength(UI_HTML, 'utf8') + Buffer.byteLength(UI_CSS, 'utf8') + Buffer.byteLength(UI_JS, 'utf8');
   assert.equal(UI_ASSETS_BYTES, expected);
   const distPath = path.join(ROOT, 'dist', 'index.js');
+  const uiPath = path.join(ROOT, 'dist', 'ui.js');
   if (fs.existsSync(distPath)) {
     const dist = fs.readFileSync(distPath, 'utf8');
-    assert.equal(dist.split('<!doctype html>').length - 1, 1);
-    assert.equal(dist.split('Missing token. Open the URL').length - 1, 1);
+    assert.equal(dist.split('<!doctype html>').length - 1, 0, 'dist/index.js must not inline UI HTML');
     assert.equal(dist.includes('UI_ASSETS_BYTES'), false);
+    assert.equal(dist.includes('./ui.js'), true, 'dist/index.js must lazy-import ./ui.js');
+    assert.equal(fs.existsSync(uiPath), true, 'dist/ui.js must exist');
+    const uiDist = fs.readFileSync(uiPath, 'utf8');
+    assert.equal(uiDist.split('<!doctype html>').length - 1, 1, 'dist/ui.js must contain UI HTML exactly once');
+    assert.equal(uiDist.includes('UI_ASSETS_BYTES'), false);
   }
 });
 
@@ -158,11 +163,14 @@ test('P0-3: cDir mid-turn wakeup race, step.ended activity refresh, idle 0-worke
     assert.equal(sent.filter((p) => p.sessionID === 'c1').length, 1);
     assert.match(sent[sent.length - 1].text, /finished mid-turn/);
 
-    // Complete c1 turn; while idle & unparked, plain @coordinator does NOT wake
+    // Complete c1 turn; while idle & auto-parked (mentionsOnly=true), unmentioned plain post does NOT wake, while @coordinator DOES wake
     await rt.onEvent('session.execution.succeeded', { sessionID: 'c1' });
     const beforeIdle = sent.filter((p) => p.sessionID === 'c1').length;
-    await rt.post('sw1', { text: '@coordinator stray post' });
+    await rt.post('sw1', { text: 'unmentioned stray post' });
     assert.equal(sent.filter((p) => p.sessionID === 'c1').length, beforeIdle);
+    await rt.post('sw1', { text: '@coordinator explicit ping' });
+    assert.equal(sent.filter((p) => p.sessionID === 'c1').length, beforeIdle + 1);
+    await rt.onEvent('session.execution.succeeded', { sessionID: 'c1' });
 
     // step.ended refreshes worker last_activity_at -> avoids false stall nudge
     clock += 10_000;
@@ -329,17 +337,20 @@ test('P0-5: caller {agent,model,variant} inheritance, max clamp, 1-shot [SWARM S
     assert.equal(solo.messages[0].content.length, 1, 'untouched solo session gets 0 injection');
     assert.deepEqual(Object.keys(solo.tools), []);
 
-    // Standalone upsertEphemeralDelta on assistant tail has no leading \n\n; consecutive upsert coalesces
-    const msgs = [{ role: 'tool', content: [{ type: 'text', text: 'ok' }] }];
+    // upsertEphemeralDelta does NOT push role:user after role:tool; empty user message gets no leading \n\n and coalesces cleanly
+    const toolMsgs = [{ role: 'tool', content: [{ type: 'text', text: 'ok' }] }];
+    upsertEphemeralDelta(toolMsgs, 'A');
+    assert.equal(toolMsgs.length, 1, 'must not push role:user after role:tool');
+    const msgs = [{ role: 'user', content: [] }];
     upsertEphemeralDelta(msgs, 'A');
-    assert.equal(msgs.length, 2);
-    assert.equal(msgs[1].content[0].text.startsWith('\n\n'), false);
-    assert.equal(msgs[1].metadata?.[EPHEMERAL_META_KEY], true);
+    assert.equal(msgs[0].content.length, 1);
+    assert.equal(msgs[0].content[0].text.startsWith('\n\n'), false);
+    assert.equal(msgs[0].content[0].metadata?.[EPHEMERAL_META_KEY], true);
     upsertEphemeralDelta(msgs, 'B');
-    assert.equal(msgs.length, 2);
-    assert.ok(msgs[1].content[0].text.includes('B') && !msgs[1].content[0].text.includes('A'));
+    assert.equal(msgs[0].content.length, 1);
+    assert.ok(msgs[0].content[0].text.includes('B') && !msgs[0].content[0].text.includes('A'));
     stripSwarmTaggedParts(msgs);
-    assert.equal(msgs.length, 1);
+    assert.equal(msgs.length, 0);
   } finally {
     if (dispose) await dispose();
     host.closeAllSubscribers();
@@ -399,36 +410,37 @@ test('P0-6: classifyProviderError, multi-hop retry hook (omos coexist), breaker,
       action: 'add', name: 'w1', brief: 'Worktree task with explicit go/flash:max model.', workspace: 'worktree', leases: ['src/x.txt'], model: 'go/flash:max',
     }, { sessionID: 'coord-b' })).workers[0];
 
-    // omos coexistence: retry hook MUST ignore decision.retry === true
-    const omosEv = { sessionID: w1.sessionId, model: { providerID: 'go', id: 'flash', variant: 'max' }, error: { type: 'provider.go-access', status: 403, message: 'ended' }, decision: { retry: true, delay: 100 } };
-    const sw0 = host.calls.switchModel.length;
-    await host.runRetryHook(omosEv);
-    assert.equal(host.calls.switchModel.length, sw0);
-
-    // provider.go-access (provider-scoped) skips go/same-ok -> hops to pa/a1, clears variant on cross-provider hop
-    const rEv1 = { sessionID: w1.sessionId, model: { providerID: 'go', id: 'flash', variant: 'max' }, error: { type: 'provider.go-access', status: 403, message: 'The OpenCode Go subscription has ended' }, decision: { retry: false } };
+    // Universal onRetry (v0.4.1): overrides decision.retry===true on provider.go-access (provider-scoped), skips go/same-ok -> hops to pa/a1, clears variant & neutralizes ev.error for downstream slim
+    const rEv1 = { sessionID: w1.sessionId, model: { providerID: 'go', id: 'flash', variant: 'max' }, error: { type: 'provider.go-access', status: 403, message: 'The OpenCode Go subscription has ended' }, decision: { retry: true, delay: 100 } };
     await host.runRetryHook(rEv1);
     assert.deepEqual(rEv1.decision, { retry: true, delay: 250 });
+    assert.equal(rEv1.error, null, 'must neutralize ev.error so downstream slim cannot double-hop');
+    assert.deepEqual(rEv1.model, { providerID: 'pa', id: 'a1' });
     const hop1 = host.calls.switchModel[host.calls.switchModel.length - 1];
     assert.deepEqual(hop1.model, { providerID: 'pa', id: 'a1' });
 
-    // addWorkers skips exhausted go/flash to healthy pb/b1? Wait pa/a1 is healthy so picks pa/a1
+    // addWorkers skips exhausted go/flash to healthy pa/a1
     const w2 = parseRes(await host.invokeTool('swarm', {
       action: 'add', name: 'w2', brief: 'Second worker targeting exhausted go provider.', model: 'go/flash', read_only: true,
     }, { sessionID: 'coord-b' })).workers[0];
     assert.equal(w2.model, 'pa/a1');
 
-    // Manual pause does NOT break wait_for barrier
+    // Manual pause breaks wait_for barrier in v0.4.1 (prevents deadlock on manually paused worker)
     await host.invokeCommand('swarm', 'pause w2', { sessionID: 'coord-b' });
     const stB = parseRes(await host.invokeTool('swarm', { action: 'status' }, { sessionID: 'coord-b' }));
-    const wtPark = parseRes(await host.invokeTool('swarm_wait', { since: stB.head, wait_for: ['w1', 'w2'] }, { sessionID: 'coord-b' }));
-    assert.equal(wtPark.parked, true, 'manual pause must not break wait_for');
+    const wtBreakMan = parseRes(await host.invokeTool('swarm_wait', { since: stB.head, wait_for: ['w1', 'w2'] }, { sessionID: 'coord-b' }));
+    assert.equal(wtBreakMan.parked, false, 'manual pause must break wait_for');
+    assert.equal(wtBreakMan.barrier_broken, true);
+    assert.equal(wtBreakMan.reason, 'manual');
+    const wtPark = parseRes(await host.invokeTool('swarm_wait', { since: stB.head, wait_for: ['w1'] }, { sessionID: 'coord-b' }));
+    assert.equal(wtPark.parked, true);
 
-    // Hop 2: pa/a1 -> 402 -> pb/b1
-    const rEv2 = { sessionID: w1.sessionId, model: { providerID: 'pa', id: 'a1' }, error: { type: 'provider.quota', status: 402, message: 'out of credits' }, decision: { retry: false } };
-    await host.runRetryHook(rEv2);
-    assert.deepEqual(rEv2.decision, { retry: true, delay: 250 });
-    assert.equal(host.calls.switchModel[host.calls.switchModel.length - 1].model.id, 'b1');
+    // Upstream slim co-hop (5A/5C): when ev.model was already mutated away from w1's pa/a1 to pb/b1, mark pa/* exhausted & sync model with 0 double-hop
+    const swPreSlim = host.calls.switchModel.length;
+    const slimEv = { sessionID: w1.sessionId, model: { providerID: 'pb', id: 'b1' }, error: { type: 'provider.quota', status: 402, message: 'out of credits' }, decision: { retry: true, delay: 100 } };
+    await host.runRetryHook(slimEv);
+    assert.equal(host.calls.switchModel.length, swPreSlim, 'upstream slim co-hop must not double-hop');
+    assert.equal(parseRes(await host.invokeTool('swarm', { action: 'status' }, { sessionID: 'coord-b' })).workers.find((w) => w.name === 'w1').model, 'pb/b1');
 
     // Hop 3: pb/b1 -> 402 -> exhausted; retry stays false; execution.failed pauses w1 (worktree & write lease kept) + breaks barrier with reason/provider/model
     const rEv3 = { sessionID: w1.sessionId, model: { providerID: 'pb', id: 'b1' }, error: { type: 'provider.quota', status: 402, message: 'out of credits' }, decision: { retry: false } };
@@ -436,7 +448,14 @@ test('P0-6: classifyProviderError, multi-hop retry hook (omos coexist), breaker,
     assert.equal(rEv3.decision.retry, false);
 
     host.emit('session.execution.failed', { sessionID: w1.sessionId, model: { providerID: 'pb', id: 'b1' }, error: { type: 'provider.quota', status: 402, message: 'out of credits' } });
-    await host.flushMicrotasks();
+    // v0.4.1 runs async salvageWorktree() git status inside execution.failed; wait for barrier_broken wake to land
+    const failDeadline = Date.now() + 5000;
+    while (
+      !host.calls.synthetic.some((c) => c.sessionID === 'coord-b' && c.text.includes('"barrier_broken":true') && c.text.includes('"reason":"billing_exhausted"'))
+      && Date.now() < failDeadline
+    ) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
     const stEx = parseRes(await host.invokeTool('swarm', { action: 'status' }, { sessionID: 'coord-b' }));
     const w1s = stEx.workers.find((w) => w.name === 'w1');
     assert.equal(w1s.state, 'paused');
@@ -453,12 +472,11 @@ test('P0-6: classifyProviderError, multi-hop retry hook (omos coexist), breaker,
     assert.match(ff.reason, /exhausted/i);
     assert.equal(host.calls.create.length, cr0);
 
-    // switchModel clears breaker & pauseReason
+    // switchModel clears breaker & pauseReason and auto-revives paused billing_exhausted worker
     await host.invokeCommand('swarm', 'model w1 go/flash', { sessionID: 'coord-b' });
     const stSw = parseRes(await host.invokeTool('swarm', { action: 'status' }, { sessionID: 'coord-b' }));
     assert.equal(stSw.workers.find((w) => w.name === 'w1').pauseReason, undefined);
-    await host.invokeCommand('swarm', 'resume w1', { sessionID: 'coord-b' });
-    assert.equal(parseRes(await host.invokeTool('swarm', { action: 'status' }, { sessionID: 'coord-b' })).workers.find((w) => w.name === 'w1').state, 'working');
+    assert.equal(stSw.workers.find((w) => w.name === 'w1').state, 'working', 'switchModel auto-revives billing_exhausted worker');
 
     // Coordinator execution.failed (non-billing) pauses swarm & interrupts working w1
     const int0 = host.calls.interrupt.length;

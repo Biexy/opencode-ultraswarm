@@ -163,14 +163,16 @@ test('plugin lifecycle: /swarm start, dry_run, sharding prefix, max_concurrent=3
     const noHomog = parseCompactToolResult(await host.invokeTool('swarm', { action: 'add', name: 'h', brief: 'do', n: 2 }, { sessionID: 'coord-1' }), 'noHomog');
     assert.equal(noHomog.ok, false);
 
-    // Spawn 2 shards via tasks[] -> shared brief first, mandatory parentID
+    // Spawn 2 shards via tasks[] -> shared brief first, Linked-Sibling (0 parentID, metadata.ultraswarm stamped)
     const sharedBrief = 'Verify contract invariants.';
     const addShards = parseCompactToolResult(await host.invokeTool('swarm', { action: 'add', name: 'w', brief: sharedBrief, tasks: ['part-1', 'part-2'] }, { sessionID: 'coord-1' }), 'addShards');
     assert.equal(addShards.ok, true);
     assert.equal(addShards.workers.length, 2);
     const [w1, w2] = addShards.workers;
-    assert.equal(host.calls.create[0].parentID, 'coord-1');
-    assert.equal(host.calls.create[1].parentID, 'coord-1');
+    assert.equal('parentID' in host.calls.create[0], false, 'Linked-Sibling workers must omit parentID');
+    assert.equal('parentID' in host.calls.create[1], false, 'Linked-Sibling workers must omit parentID');
+    assert.deepEqual(host.calls.create[0].metadata?.ultraswarm, { swarmId: w1.swarmId, coordinatorSessionId: 'coord-1', worker: 'w-1', role: 'worker' });
+    assert.deepEqual(host.calls.create[1].metadata?.ultraswarm, { swarmId: w2.swarmId, coordinatorSessionId: 'coord-1', worker: 'w-2', role: 'worker' });
     assert.equal(path.resolve(host.calls.create[0].location?.directory || ''), path.resolve(repoDir), 'session.create must pass v2 location.directory (#91 #1)');
     const init1 = host.calls.synthetic.find((c) => c.sessionID === w1.sessionId);
     const init2 = host.calls.synthetic.find((c) => c.sessionID === w2.sessionId);
@@ -273,13 +275,20 @@ test('plugin lifecycle: /swarm start, dry_run, sharding prefix, max_concurrent=3
     assert.equal(immMet.parked, false);
     assert.equal(immMet.barrier_met, true);
 
-    // Compaction hook strips only ultraswarmEphemeral (incl. trailing-assistant delta shell #92 #2), preserves durable brief, bigboyEphemeral, system, result
+    // Context hook never pushes synthetic user message after trailing assistant; compaction strips ultraswarmEphemeral shells
     const asstTailEv = { sessionID: w1.sessionId, system: [], tools: {}, messages: [{ role: 'assistant', content: [{ type: 'text', text: 'asst-reply' }] }] };
     await host.runContextHook(asstTailEv);
-    assert.equal(asstTailEv.messages.length, 2);
-    const asstCompEv = { sessionID: w1.sessionId, system: asstTailEv.system, messages: asstTailEv.messages };
+    assert.equal(asstTailEv.messages.length, 1, 'context hook must not push role:user after trailing assistant');
+    const asstCompEv = {
+      sessionID: w1.sessionId,
+      system: asstTailEv.system,
+      messages: [
+        { role: 'assistant', content: [{ type: 'text', text: 'asst-reply' }] },
+        { role: 'user', content: [{ type: 'text', text: '<!--usw:delta-->\n[SWARM]', metadata: { [EPHEMERAL_META_KEY]: true } }], metadata: { [EPHEMERAL_META_KEY]: true } },
+      ],
+    };
     await host.runCompactionHook(asstCompEv);
-    assert.equal(asstCompEv.messages.length, 1, 'compaction must not leave empty user shell after trailing assistant');
+    assert.equal(asstCompEv.messages.length, 1, 'compaction must splice empty ultraswarmEphemeral user shell');
 
     const origSystem = [{ type: 'text', text: 'sys' }];
     const origResult = { summary: 'keep' };
@@ -318,6 +327,11 @@ test('plugin lifecycle: /swarm start, dry_run, sharding prefix, max_concurrent=3
     host.emit('session.execution.interrupted', { sessionID: 'coord-1', reason: 'user' });
     await host.flushMicrotasks();
     assert.ok(host.calls.interrupt.some((c) => c.sessionID === ed.sessionId && c.resume === false));
+    // v0.4.1: non-shutdown coordinator interrupt pauses active swarm with pauseReason='interrupted'; resume before testing active hydration
+    const stInt = parseCompactToolResult(await host.invokeTool('swarm', { action: 'status' }, { sessionID: 'coord-1' }), 'stInt');
+    assert.equal(stInt.swarm.status, 'paused');
+    assert.equal(stInt.swarm.pauseReason, 'interrupted');
+    await host.invokeCommand('swarm', 'resume', { sessionID: 'coord-1' });
 
     // Lazy SQLite hydration across full reload
     for (const d of disposers.splice(0)) await d();

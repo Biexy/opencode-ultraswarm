@@ -79,7 +79,11 @@ test('v0.4.0 TUI: colon-free storage-safe id, 1-cell glyphs, zero timers/node:/o
   ]) {
     assert.equal(code.includes('opencode-ultraswarm.tui'), true, `${label} missing opencode-ultraswarm.tui`);
     assert.equal(code.includes('opencode-ultraswarm:tui'), false, `${label} must not contain legacy colon id`);
-    assert.equal(/\b(?:setTimeout|setInterval|onClick)\b|node:/.test(code), false, `${label} contains forbidden timer/node:/onClick`);
+    assert.equal(/\b(?:setTimeout|onClick)\b|node:/.test(code), false, `${label} contains forbidden setTimeout/node:/onClick`);
+    if (/\bsetInterval\b/.test(code)) {
+      assert.equal(/\bclearInterval\b/.test(code), true, `${label} using setInterval must clearInterval on dispose`);
+      assert.equal(/\.unref\b/.test(code), true, `${label} using setInterval must unref keepalive timer`);
+    }
     for (const g of ['\u25be', '\u25b8', '\u25cf', '\u25d0', '\u25cb', '\u00d7']) {
       assert.equal(hasGlyph(code, g), true, `${label} missing required 1-cell glyph U+${g.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
     }
@@ -93,6 +97,14 @@ test('v0.4.0 TUI: colon-free storage-safe id, 1-cell glyphs, zero timers/node:/o
     const dist = distBuf.toString('utf8');
     assert.equal(/\bfrom["']/.test(dist), false, 'dist/tui.js must preserve whitespace after from');
   }
+
+  // gui/init.js CJS syntax & opencode-desktop.dll <= 1.15 host API contract check
+  const guiPath = path.join(ROOT, 'gui', 'init.js');
+  const guiSrc = fs.readFileSync(guiPath, 'utf8');
+  assert.doesNotThrow(() => new Function('ctx', 'require', 'module', 'exports', guiSrc), 'gui/init.js must be valid JS');
+  assert.equal(/\b(?:AddPanel|AddWindow|OpenBrowser)\b/.test(guiSrc), false, 'gui/init.js must stay within opencode-desktop.dll <= 1.15 APIs');
+  assert.equal(/\bHostWindowCount\b/.test(guiSrc), true, 'gui/init.js must guard multi-window bye with HostWindowCount');
+  assert.equal(/\bclientId\b/.test(guiSrc), true, 'gui/init.js must send unique per-window clientId');
 });
 
 test('v0.4.0 UI_ASSETS: inline SVG favicon, strict CSP/no external URLs, @__PURE__ IIFE, and byte cap', () => {
@@ -270,7 +282,9 @@ test('v0.4.0 /swarm ui redacts #token= in headless synthetic fallback and cleans
     await host.invokeCommand('swarm', 'ui', { sessionID: 'c-ui' });
     assert.equal(fs.existsSync(urlFile), true);
     await host.invokeCommand('swarm', 'stop', { sessionID: 'c-ui' });
-    assert.equal(fs.existsSync(urlFile), false, 'ui-url.txt must be deleted on /swarm stop');
+    assert.equal(fs.existsSync(urlFile), true, 'ui-url.txt stays alive across /swarm stop for post-stop retention');
+    await host.invokeCommand('swarm', 'ui stop', { sessionID: 'c-ui' });
+    assert.equal(fs.existsSync(urlFile), false, 'ui-url.txt must be deleted on /swarm ui stop');
   } finally {
     if (dispose) await dispose();
     host.closeAllSubscribers();

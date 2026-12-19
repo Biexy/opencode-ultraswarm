@@ -64,11 +64,12 @@ test('R1: classifyProviderError network_offline vs billing/RL/other & onRetry ne
     assert.equal(classifyProviderError(err).kind, 'network_offline', `expected network_offline for ${JSON.stringify(err)}`);
   }
 
-  // Must stay out of network_offline
+  // Must stay out of network_offline (502/503/504/520-524 are transient_rate_limit in v0.4.1)
   assert.equal(classifyProviderError({ type: 'provider.internal', status: 500, message: 'coord crash' }).kind, 'other');
-  assert.equal(classifyProviderError({ status: 502, message: 'Bad Gateway' }).kind, 'other');
+  assert.equal(classifyProviderError({ status: 502, message: 'Bad Gateway' }).kind, 'transient_rate_limit');
   assert.equal(classifyProviderError({ status: 503, message: 'Service Unavailable' }).kind, 'transient_rate_limit');
-  assert.equal(classifyProviderError({ status: 504, message: 'Gateway Timeout' }).kind, 'other');
+  assert.equal(classifyProviderError({ status: 504, message: 'Gateway Timeout' }).kind, 'transient_rate_limit');
+  assert.equal(classifyProviderError({ status: 522, message: 'Origin Timed Out' }).kind, 'transient_rate_limit');
   assert.equal(classifyProviderError({ status: 402, message: 'fetch failed payment required' }).kind, 'hard_billing');
   assert.equal(classifyProviderError({ type: 'provider.quota', status: 403, message: 'ENOTFOUND' }).kind, 'hard_billing');
   assert.equal(classifyProviderError({ status: 400, message: 'fetch failed bad request' }).kind, 'other');

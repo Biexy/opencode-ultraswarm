@@ -1,220 +1,213 @@
 import fs from "node:fs"
 import path from "node:path"
 import { createRequire } from "node:module"
+import { hardenWinDir } from "./security.ts"
 
-export type SqlParam = string | number | bigint | Uint8Array | boolean | null | undefined; export type SqliteDriver = "bun:sqlite" | "node:sqlite"
-export interface OpenStoreOptions { dataDir?: string }; export interface SqlRunResult { changes: number; lastInsertRowid: number }
-export interface SqlStatement {
-  run(...params: SqlParam[]): SqlRunResult; get<T = Record<string, unknown>>(...params: SqlParam[]): T | null; all<T = Record<string, unknown>>(...params: SqlParam[]): T[]
-}
-export interface SqlDb {
-  exec(sql: string): void; prepare(sql: string): SqlStatement
-  transaction<T>(fn: () => T): T; tx<T>(fn: () => T): T; close(): void
-}
-interface RawStmt {
-  run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint }
-  get(...params: unknown[]): unknown; all(...params: unknown[]): unknown[]; finalize?: () => void
-}
-interface RawDb { exec(sql: string): void; prepare(sql: string): RawStmt; close(throwOnError?: boolean): void }
-type RawDbCtor = new (filename: string) => RawDb
+type S = string; type N = number; type B = boolean; type A = any; type Rec = Record<S, unknown>; type Tx = <T>(f: () => T) => T
+export type SqlParam = S | N | bigint | Uint8Array | B | null | undefined; export type SqliteDriver = "bun:sqlite" | "node:sqlite"
+export interface OpenStoreOptions { dataDir?: S; onCorrupt?: (p: S) => void }
+export interface CloseStoreOptions { foreignLocks?: B }
+export interface SqlRunResult { changes: N; lastInsertRowid: N }
+export interface SqlStatement { run(...p: SP[]): SqlRunResult; get<T = Rec>(...p: SP[]): T | null; all<T = Rec>(...p: SP[]): T[] }
+export interface SqlDb { exec(s: S): void; prepare(s: S): SqlStatement; transaction: Tx; tx: Tx; close(o?: C): void }
+export interface DbHealth { quickCheck: S; fkViolations: N; indexesOk: B; bytes: { db: N; wal: N } }
+export interface PruneResult { ids: S[]; refs: { repoRoot: S; refName: S }[] }
+type SP = SqlParam; type O = OpenStoreOptions; type C = CloseStoreOptions; type SS = SwarmStore
 
-const MAX_CACHED_STMTS = 128, CONN_PRAGMAS = "PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;", READ_SQL_RE = /^\s*(SELECT|EXPLAIN)\b/i
-export const SCHEMA_VERSION = 4
-export const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
-export interface PruneResult { ids: string[]; refs: Array<{ repoRoot: string; refName: string }> }
-const V3_SQL = [
-  "CREATE TABLE IF NOT EXISTS checkpoints (id TEXT PRIMARY KEY, swarm_id TEXT NOT NULL REFERENCES swarms(id) ON DELETE CASCADE, label TEXT, reason TEXT NOT NULL, head_sha TEXT, ref_name TEXT, state_json TEXT NOT NULL, created_at INTEGER NOT NULL);",
-  "CREATE INDEX IF NOT EXISTS idx_checkpoints_swarm ON checkpoints(swarm_id, created_at);",
+const pR = path.resolve, pD = path.dirname, ex = fs.existsSync, rm = fs.rmSync, SV = 4, SI = /^[a-z0-9_-]{1,64}$/i
+const P = (s: S) => `PRAGMA ${s}`, IDX = (n: S, b: S) => `CREATE INDEX IF NOT EXISTS idx_${n} ON ${b};`
+const PRAG = "busy_timeout=5000,synchronous=NORMAL,foreign_keys=ON,wal_autocheckpoint=1000,journal_size_limit=16777216,temp_store=MEMORY".split(",").map((x) => `${P(x)};`).join("")
+const RD_RE = /^\s*(?:SELECT|EXPLAIN|PRAGMA\s+(?:[a-z_]+\s*(?:;|$)|(?:table_info|index_list|quick_check|foreign_key_check)\b))/i
+const DY_RE = /^\s*EXPLAIN\b|\bIN\s*\(\s*\?(?:\s*,\s*\?){2,}\s*\)/i
+const TB = (n: S, b: S) => `CREATE TABLE IF NOT EXISTS ${n}(${b});`, PK = " PRIMARY KEY", SW = "swarm_id", CA = "created_at", UA = "updated_at"
+const T = " TEXT", I = " INTEGER", N0 = " NOT NULL", D = `${N0} DEFAULT `, TN = `${T}${N0}`, IN = `${I}${N0}`, Z = `${I}${D}0`, TD = (v: S) => `${T}${D}'${v}'`
+const FK = `${SW}${TN} REFERENCES swarms(id) ON DELETE CASCADE`
+const V3 = [TB("checkpoints", `id${T}${PK},${FK},label${T},reason${TN},head_sha${T},ref_name${T},state_json${TN},${CA}${IN}`), IDX("checkpoints_swarm", `checkpoints(${SW},${CA})`)].join("\n")
+const V4: [S, S][] = [
+  ["mm_swarm_seq", `message_mentions(${SW},seq)`], ["workers_created", `workers(${SW},${CA})`],
+  ["messages_done", `messages(${SW},sender,seq) WHERE kind='done'`], ["barriers_open_ts", `barriers(${SW},status,${CA},waiter)`],
 ]
+const V4I = V4.map(([n, b]) => IDX(n, b)).join("\n")
 export const SCHEMA_SQL = [
-  "CREATE TABLE IF NOT EXISTS swarms (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', repo_root TEXT NOT NULL, coordinator_session_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', seq_head INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, max_minutes INTEGER NOT NULL DEFAULT 45, max_tokens INTEGER NOT NULL DEFAULT 2000000, max_cost_usd REAL, tokens_used INTEGER NOT NULL DEFAULT 0, turns_used INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, budget_warned INTEGER NOT NULL DEFAULT 0, spawns_this_turn INTEGER NOT NULL DEFAULT 0, coord_read_seq INTEGER NOT NULL DEFAULT 0, pause_reason TEXT, paused_at INTEGER);",
+  TB("swarms", `id${T}${PK},title${TD("")},repo_root${TN},coordinator_session_id${TN},status${TD("active")},seq_head${Z},${CA}${IN},${UA}${IN},` +
+    `max_minutes${I}${D}45,max_tokens${I}${D}2000000,max_cost_usd REAL,tokens_used${Z},turns_used${Z},cost_usd REAL${D}0,budget_warned${Z},` +
+    `spawns_this_turn${Z},coord_read_seq${Z},pause_reason${T},paused_at${I}`),
   "CREATE UNIQUE INDEX IF NOT EXISTS idx_swarms_active_coord ON swarms(coordinator_session_id) WHERE status IN ('active','paused');",
-  "CREATE INDEX IF NOT EXISTS idx_swarms_status ON swarms(status, updated_at);",
-  "CREATE INDEX IF NOT EXISTS idx_swarms_repo ON swarms(repo_root);",
-  "CREATE TABLE IF NOT EXISTS workers (swarm_id TEXT NOT NULL REFERENCES swarms(id) ON DELETE CASCADE, name TEXT NOT NULL, session_id TEXT NOT NULL UNIQUE, agent TEXT NOT NULL DEFAULT '', model TEXT, variant TEXT, workspace TEXT NOT NULL DEFAULT 'inherit', worktree_path TEXT, branch TEXT, base_ref TEXT, state TEXT NOT NULL DEFAULT 'working', read_only INTEGER NOT NULL DEFAULT 0, wait_since INTEGER NOT NULL DEFAULT 0, mentions_only INTEGER NOT NULL DEFAULT 1, dirty INTEGER NOT NULL DEFAULT 0, last_read_seq INTEGER NOT NULL DEFAULT 0, last_activity_at INTEGER NOT NULL, nudge_count INTEGER NOT NULL DEFAULT 0, turns_used INTEGER NOT NULL DEFAULT 0, fallback_index INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, merged_at INTEGER, merged_commit TEXT, merged_branch_sha TEXT, pause_reason TEXT, PRIMARY KEY (swarm_id, name));",
-  "CREATE INDEX IF NOT EXISTS idx_workers_state ON workers(swarm_id, state);",
-  "CREATE TABLE IF NOT EXISTS messages (swarm_id TEXT NOT NULL REFERENCES swarms(id) ON DELETE CASCADE, seq INTEGER NOT NULL, ts INTEGER NOT NULL, sender TEXT NOT NULL, kind TEXT NOT NULL, mentions_json TEXT NOT NULL DEFAULT '[]', reply_to INTEGER, body TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', spool_path TEXT, sha256 TEXT, byte_len INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (swarm_id, seq));",
-  "CREATE INDEX IF NOT EXISTS idx_messages_kind ON messages(swarm_id, kind, seq);",
-  "CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(swarm_id, sender, seq);",
-  "CREATE TABLE IF NOT EXISTS message_mentions (swarm_id TEXT NOT NULL, seq INTEGER NOT NULL, target TEXT NOT NULL, PRIMARY KEY (swarm_id, target, seq), FOREIGN KEY (swarm_id, seq) REFERENCES messages(swarm_id, seq) ON DELETE CASCADE);",
-  "CREATE TABLE IF NOT EXISTS leases (swarm_id TEXT NOT NULL REFERENCES swarms(id) ON DELETE CASCADE, norm_path TEXT NOT NULL, mode TEXT NOT NULL, holder TEXT NOT NULL, workspace TEXT NOT NULL DEFAULT 'inherit', expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (swarm_id, norm_path, holder));",
-  "CREATE INDEX IF NOT EXISTS idx_leases_holder ON leases(swarm_id, holder);",
-  "CREATE INDEX IF NOT EXISTS idx_leases_exp ON leases(swarm_id, expires_at);",
-  "CREATE TABLE IF NOT EXISTS barriers (id TEXT PRIMARY KEY, swarm_id TEXT NOT NULL REFERENCES swarms(id) ON DELETE CASCADE, waiter TEXT NOT NULL, wait_for_json TEXT NOT NULL, notify TEXT, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL, fired_at INTEGER, after_seq INTEGER NOT NULL DEFAULT 0);",
-  "CREATE INDEX IF NOT EXISTS idx_barriers_open ON barriers(swarm_id, status);",
-  ...V3_SQL,
-  `PRAGMA user_version = ${SCHEMA_VERSION};`,
+  IDX("swarms_status", `swarms(status,${UA})`), IDX("swarms_repo", "swarms(repo_root)"),
+  TB("workers", `${FK},name${TN},session_id${TN} UNIQUE,agent${TD("")},model${T},variant${T},workspace${TD("inherit")},worktree_path${T},branch${T},` +
+    `base_ref${T},state${TD("working")},read_only${Z},wait_since${Z},mentions_only${I}${D}1,dirty${Z},last_read_seq${Z},last_activity_at${IN},` +
+    `nudge_count${Z},turns_used${Z},fallback_index${Z},${CA}${IN},${UA}${IN},merged_at${I},merged_commit${T},merged_branch_sha${T},pause_reason${T},${PK}(${SW},name)`),
+  IDX("workers_state", `workers(${SW},state)`),
+  TB("messages", `${FK},seq${IN},ts${IN},sender${TN},kind${TN},mentions_json${TD("[]")},reply_to${I},body${TN},summary${TD("")},spool_path${T},sha256${T},byte_len${Z},${PK}(${SW},seq)`),
+  IDX("messages_kind", `messages(${SW},kind,seq)`), IDX("messages_sender", `messages(${SW},sender,seq)`),
+  TB("message_mentions", `${SW}${TN},seq${IN},target${TN},${PK}(${SW},target,seq),FOREIGN KEY(${SW},seq) REFERENCES messages(${SW},seq) ON DELETE CASCADE`),
+  TB("leases", `${FK},norm_path${TN},mode${TN},holder${TN},workspace${TD("inherit")},expires_at${IN},${CA}${IN},${PK}(${SW},norm_path,holder)`),
+  IDX("leases_holder", `leases(${SW},holder)`), IDX("leases_exp", `leases(${SW},expires_at)`),
+  TB("barriers", `id${T}${PK},${FK},waiter${TN},wait_for_json${TN},notify${T},status${TD("open")},${CA}${IN},fired_at${I},after_seq${Z}`),
+  IDX("barriers_open", `barriers(${SW},status)`), V3, V4I, `${P(`user_version=${SV}`)};`,
 ].join("\n")
 
-type ColSpec = readonly [string, string, string]
-const V2_COLUMNS: readonly ColSpec[] = [
-  ["workers", "merged_at", "INTEGER"], ["workers", "merged_commit", "TEXT"], ["workers", "merged_branch_sha", "TEXT"],
-  ["barriers", "after_seq", "INTEGER NOT NULL DEFAULT 0"], ["swarms", "coord_read_seq", "INTEGER NOT NULL DEFAULT 0"],
-]
-const V4_COLUMNS: readonly ColSpec[] = [["workers", "pause_reason", "TEXT"], ["swarms", "pause_reason", "TEXT"], ["swarms", "paused_at", "INTEGER"]]
-
-let cachedDriver: { Ctor: RawDbCtor; name: SqliteDriver } | null = null
-function loadSqliteDriver(): { Ctor: RawDbCtor; name: SqliteDriver } {
-  if (cachedDriver) return cachedDriver
-  const req = createRequire(import.meta.url)
-  let bunErr = ""
-  if ((process.versions as Record<string, string | undefined>).bun) {
-    try { const mod = req("bun:sqlite") as { Database?: RawDbCtor }; if (typeof mod?.Database === "function") return (cachedDriver = { Ctor: mod.Database, name: "bun:sqlite" }) }
-    catch (err) { bunErr = err instanceof Error ? err.message : String(err) }
+let drv: { C: new (f: S) => A; n: SqliteDriver } | null = null
+const eM = (e: A) => String(e?.message ?? e)
+function lDrv() {
+  if (drv) return drv
+  const req = createRequire(import.meta.url), pv: A = process.versions; let bE = ""
+  if (pv.bun) {
+    try { const C = req("bun:sqlite")?.Database; if (typeof C === "function") return (drv = { C, n: "bun:sqlite" }) }
+    catch (e) { bE = eM(e) }
   }
-  const [maj, min] = (process.versions.node ?? "0.0").split(".").map((n) => Number.parseInt(n, 10) || 0)
-  if (maj < 22 || (maj === 22 && min < 13)) throw new Error(`opencode-ultraswarm: needs Bun (bun:sqlite) or Node >=22.13; got Node ${process.versions.node}`)
-  try { const mod = req("node:sqlite") as { DatabaseSync?: RawDbCtor }; if (typeof mod?.DatabaseSync === "function") return (cachedDriver = { Ctor: mod.DatabaseSync, name: "node:sqlite" }); throw new Error("missing DatabaseSync export") }
-  catch (err) { throw new Error(`opencode-ultraswarm: no SQLite driver (bun: ${bunErr}; node: ${err instanceof Error ? err.message : String(err)})`) }
+  const [mj, mn] = String(pv.node ?? "0.0").split(".").map((x) => parseInt(x, 10) || 0)
+  if (mj < 22 || (mj === 22 && mn < 13)) throw new Error(`needs Bun or Node >=22.13 (${pv.node})`)
+  try { const C = req("node:sqlite")?.DatabaseSync; if (typeof C === "function") return (drv = { C, n: "node:sqlite" }); throw new Error("no DatabaseSync") }
+  catch (e) { throw new Error(`no SQLite (${bE}; ${eM(e)})`) }
 }
 
-export function chmodSafe(target: string, mode: number): void { if (process.platform === "win32") return; try { fs.chmodSync(target, mode) } catch {} }
-export function ensurePrivateDir(dir: string): void { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSafe(dir, 0o700) }
-const hasNonEmptyWal = (dbPath: string): boolean => { try { return fs.statSync(`${dbPath}-wal`).size > 0 } catch { return false } }
-const oneShotGet = (raw: RawDb, sql: string): unknown => { const s = raw.prepare(sql); try { return s.get() } finally { s.finalize?.() } }
-const oneShotAll = (raw: RawDb, sql: string): unknown[] => { const s = raw.prepare(sql); try { return s.all() } finally { s.finalize?.() } }
-const readUserVersion = (raw: RawDb): number =>
-  Number((oneShotGet(raw, "PRAGMA user_version") as { user_version?: number | bigint } | null)?.user_version ?? 0)
-const bind = (params: SqlParam[]): unknown[] => params.map((p) => (p === undefined ? null : typeof p === "boolean" ? (p ? 1 : 0) : p))
-const normRow = <T>(r: unknown): T => (r && typeof r === "object" && Object.getPrototypeOf(r) === null ? { ...(r as Record<string, unknown>) } : r) as T
-const normGet = <T>(r: unknown): T | null => (r === null || r === undefined ? null : normRow<T>(r))
-const normRun = (r: { changes: number | bigint; lastInsertRowid: number | bigint }): SqlRunResult => ({ changes: Number(r.changes), lastInsertRowid: Number(r.lastInsertRowid) })
+const chS = (p: S, m: N) => { if (process.platform !== "win32") try { fs.chmodSync(p, m) } catch {} }
+const eD = (d: S) => { fs.mkdirSync(d, { recursive: true, mode: 0o700 }); chS(d, 0o700); hardenWinDir(d) }
+const ch6 = (p: S) => chS(p, 0o600), chW = (p: S) => { ch6(`${p}-wal`); ch6(`${p}-shm`) }, sz = (p: S) => { try { return fs.statSync(p).size } catch { return 0 } }
+const os = (r: A, q: S, a?: 1): A => { const s = r.prepare(q); try { return a ? s.all() : s.get() } finally { s.finalize?.() } }
+const rdV = (r: A) => Number(os(r, P("user_version"))?.user_version ?? 0)
+const bd = (ps: SP[]) => ps.map((p) => (p === undefined ? null : typeof p === "boolean" ? (p ? 1 : 0) : p))
+const nR = <T>(r: unknown) => (r && typeof r === "object" && !Object.getPrototypeOf(r) ? { ...r } : r) as T
+const cR = (r: A, d: SqliteDriver) => (d === "bun:sqlite" ? r.close(false) : r.close())
+const isCor = (e: A, w: B) => {
+  if (!e || typeof e !== "object") return false
+  const ec = Number(e.errcode ?? e.errno)
+  return ec === 11 || ec === 26 || (ec === 10 && w) || /SQLITE_(?:CORRUPT|NOTADB)|not a database|malformed/i.test(`${e.code ?? ""} ${e.message ?? ""}`)
+}
+function qDb(p: S) {
+  const t = `${Date.now()}`, dst = `${p}.corrupt.${t}`
+  for (const s of [p, `${p}-wal`, `${p}-shm`]) {
+    if (!ex(s)) continue
+    const d = `${s}.corrupt.${t}`
+    try { fs.renameSync(s, d) } catch { try { fs.copyFileSync(s, d) } catch {}; try { rm(s, { force: true }) } catch {} }
+  }
+  return dst
+}
+const vOk = (v: N) => { if (v > SV) throw new Error(`DB schema version ${v} > ${SV}; upgrade opencode-ultraswarm`); if (v < 0) throw new Error(`invalid DB schema version ${v}`) }
+function inTx(r: A, m: B, fn: () => void) {
+  if (!m) r.exec(P("journal_mode=WAL"))
+  r.exec("BEGIN IMMEDIATE;"); try { fn(); r.exec("COMMIT;") } catch (e) { try { r.exec("ROLLBACK;") } catch {}; throw e }
+}
 
 export class SwarmStore implements SqlDb {
-  readonly driver: SqliteDriver; readonly dbPath: string; readonly dataDir: string
-  private readonly raw: RawDb; private readonly isMemory: boolean
-  private readonly stmts = new Map<string, RawStmt>()
-  private _refCount = 1; private _closed = false; private txDepth = 0; private dirty: boolean; private walReady: boolean
-
-  constructor(raw: RawDb, driver: SqliteDriver, dbPath: string, dataDir: string, dirty = false, walReady = false) {
-    this.raw = raw; this.driver = driver; this.dbPath = dbPath; this.dataDir = dataDir; this.isMemory = dbPath === ":memory:"; this.dirty = dirty; this.walReady = this.isMemory || walReady
+  readonly driver: SqliteDriver; readonly dbPath: S; readonly dataDir: S
+  private r: A; private m: B; private sm = new Map<S, A>()
+  private rc = 1; private cl = false; private td = 0; private d: B; private w: B
+  constructor(r: A, driver: SqliteDriver, dbPath: S, dataDir: S, d = false, w = false) {
+    this.r = r; this.driver = driver; this.dbPath = dbPath; this.dataDir = dataDir; this.m = dbPath === ":memory:"; this.d = d; this.w = this.m || w
   }
-  get refCount(): number { return this._refCount }
-  get closed(): boolean { return this._closed }
-  private assertOpen(): void { if (this._closed) throw new Error("SwarmStore is closed") }
-  private rawStmt(sql: string): RawStmt {
-    this.assertOpen()
-    let s = this.stmts.get(sql)
-    if (s) return s
-    if (this.stmts.size >= MAX_CACHED_STMTS) {
-      const oldest = this.stmts.keys().next().value
-      if (oldest !== undefined) { try { this.stmts.get(oldest)?.finalize?.() } catch {}; this.stmts.delete(oldest) }
+  get refCount() { return this.rc }
+  get closed() { return this.cl }
+  private ok() { if (this.cl) throw new Error("SwarmStore is closed") }
+  private ws<T>(q: S, fn: (s: A) => T): T {
+    this.ok(); const { r, sm } = this
+    if (DY_RE.test(q)) { const s = r.prepare(q); try { return fn(s) } finally { try { s.finalize?.() } catch {} } }
+    let s = sm.get(q)
+    if (!s) {
+      if (sm.size >= 128) { const k = sm.keys().next().value; if (k !== undefined) { try { sm.get(k)?.finalize?.() } catch {}; sm.delete(k) } }
+      s = r.prepare(q); sm.set(q, s)
     }
-    s = this.raw.prepare(sql); this.stmts.set(sql, s); return s
+    return fn(s)
   }
-  private ensureWal(): void { if (!this.walReady && this.txDepth === 0) { this.raw.exec("PRAGMA journal_mode=WAL;"); chmodSafe(`${this.dbPath}-wal`, 0o600); chmodSafe(`${this.dbPath}-shm`, 0o600); this.walReady = true } }
-  private markWrite(sql?: string): void { if (!sql || !READ_SQL_RE.test(sql)) { this.ensureWal(); this.dirty = true } }
-  prepare(sql: string): SqlStatement {
-    return {
-      run: (...p) => { this.markWrite(); return normRun(this.rawStmt(sql).run(...bind(p))) },
-      get: <T = Record<string, unknown>>(...p: SqlParam[]) => { this.markWrite(sql); return normGet<T>(this.rawStmt(sql).get(...bind(p))) },
-      all: <T = Record<string, unknown>>(...p: SqlParam[]) => { this.markWrite(sql); return this.rawStmt(sql).all(...bind(p)).map((r) => normRow<T>(r)) },
-    }
-  }
-  exec(sql: string): void { this.assertOpen(); this.markWrite(sql); this.raw.exec(sql) }
-  run(sql: string, ...params: SqlParam[]): SqlRunResult { this.markWrite(); return normRun(this.rawStmt(sql).run(...bind(params))) }
-  get<T = Record<string, unknown>>(sql: string, ...params: SqlParam[]): T | null { this.markWrite(sql); return normGet<T>(this.rawStmt(sql).get(...bind(params))) }
-  all<T = Record<string, unknown>>(sql: string, ...params: SqlParam[]): T[] { this.markWrite(sql); return this.rawStmt(sql).all(...bind(params)).map((r) => normRow<T>(r)) }
+  private eW() { if (!this.w && !this.td) { this.r.exec(P("journal_mode=WAL")); chW(this.dbPath); this.w = true } }
+  private mw(q?: S) { if (!q || !RD_RE.test(q)) { this.eW(); this.d = true } }
+  prepare(q: S): SqlStatement { return { run: (...p) => this.run(q, ...p), get: <T = Rec>(...p: SP[]) => this.get<T>(q, ...p), all: <T = Rec>(...p: SP[]) => this.all<T>(q, ...p) } }
+  exec(q: S) { this.ok(); this.mw(q); this.r.exec(q) }
+  run(q: S, ...p: SP[]): SqlRunResult { this.mw(); const x = this.ws(q, (s) => s.run(...bd(p))); return { changes: Number(x.changes), lastInsertRowid: Number(x.lastInsertRowid) } }
+  get<T = Rec>(q: S, ...p: SP[]) { this.mw(q); const x = this.ws(q, (s) => s.get(...bd(p))); return x == null ? null : nR<T>(x) }
+  all<T = Rec>(q: S, ...p: SP[]) { this.mw(q); return this.ws(q, (s) => s.all(...bd(p))).map((x: unknown) => nR<T>(x)) }
   transaction<T>(fn: () => T): T {
-    this.assertOpen(); const d = this.txDepth; if (d === 0) this.ensureWal()
-    this.raw.exec(d === 0 ? "BEGIN IMMEDIATE" : `SAVEPOINT sp_${d}`)
-    this.txDepth = d + 1
-    try { const out = fn(); this.raw.exec(d === 0 ? "COMMIT" : `RELEASE SAVEPOINT sp_${d}`); return out }
-    catch (err) { try { this.raw.exec(d === 0 ? "ROLLBACK" : `ROLLBACK TO SAVEPOINT sp_${d}; RELEASE SAVEPOINT sp_${d}`) } catch {}; throw err }
-    finally { this.txDepth = d }
+    this.ok(); const d = this.td, r = this.r, sp = `SAVEPOINT sp_${d}`; if (!d) this.eW()
+    r.exec(d ? sp : "BEGIN IMMEDIATE"); this.td = d + 1
+    try { const out = fn(); if (out instanceof Promise) throw new Error("tx must be sync"); r.exec(d ? `RELEASE ${sp}` : "COMMIT"); return out }
+    catch (e) { try { r.exec(d ? `ROLLBACK TO ${sp};RELEASE ${sp}` : "ROLLBACK") } catch {}; throw e }
+    finally { this.td = d }
   }
-  tx<T>(fn: () => T): T { return this.transaction(fn) }
-  retain(): this { this.assertOpen(); this._refCount += 1; return this }
-  release(): boolean {
-    if (this._closed || (this._refCount = Math.max(0, this._refCount - 1)) > 0) return false
-    for (const s of this.stmts.values()) { try { s.finalize?.() } catch {} }
-    this.stmts.clear()
-    if (!this.isMemory && (this.dirty || hasNonEmptyWal(this.dbPath))) {
-      try { this.raw.exec("PRAGMA wal_checkpoint(TRUNCATE);"); if (!oneShotGet(this.raw, "SELECT 1 FROM swarms WHERE status IN ('active','paused') LIMIT 1")) this.raw.exec("PRAGMA busy_timeout=0; PRAGMA journal_mode=DELETE;") } catch {}
+  tx<T>(fn: () => T) { return this.transaction(fn) }
+  retain() { this.ok(); this.rc++; return this }
+  release(o?: C) {
+    if (this.cl || (this.rc = Math.max(0, this.rc - 1)) > 0) return false
+    const { r, sm } = this
+    for (const s of sm.values()) try { s.finalize?.() } catch {}
+    sm.clear()
+    if (!this.m && !o?.foreignLocks && (this.d || sz(`${this.dbPath}-wal`) > 0)) {
+      try { r.exec(`${P("busy_timeout=0")};${P("wal_checkpoint(TRUNCATE)")};`); if (!os(r, "SELECT 1 FROM swarms WHERE status IN ('active','paused') LIMIT 1")) r.exec(P("journal_mode=DELETE")) } catch {}
     }
-    if (this.driver === "bun:sqlite") this.raw.close(false); else this.raw.close()
-    this._closed = true; return true
+    try { cR(r, this.driver) } finally { this.cl = true }
+    return true
   }
-  close(): void { this.release() }
-  forceClose(): void { if (!this._closed) { this._refCount = 1; this.release() } }
+  close(o?: C) { this.release(o) }
+  forceClose(o?: C) { if (!this.cl) { this.rc = 1; this.release(o) } }
 }
 
-function migrate(raw: RawDb): void {
-  raw.exec("PRAGMA journal_mode=WAL;")
-  raw.exec("BEGIN IMMEDIATE;")
-  try {
-    const cur = readUserVersion(raw)
-    if (cur > SCHEMA_VERSION) {
-      throw new Error(`opencode-ultraswarm: unsupported DB schema version ${cur} (max ${SCHEMA_VERSION})`)
-    }
-    const seen = new Map<string, Set<string>>(), add = (cs: readonly ColSpec[]) => {
+function mig(r: A, m: B) {
+  inTx(r, m, () => {
+    const cur = rdV(r), w = "workers", sw = "swarms", sn = new Map<S, Set<S>>(); vOk(cur)
+    const add = (cs: [S, S, S][]) => {
       for (const [t, c, d] of cs) {
-        let s = seen.get(t); if (!s) seen.set(t, s = new Set(oneShotAll(raw, `PRAGMA table_info(${t})`).map((r) => String((r as { name?: unknown })?.name ?? ""))))
-        if (!s.has(c)) { raw.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${d};`); s.add(c) }
+        let s = sn.get(t); if (!s) sn.set(t, s = new Set(os(r, P(`table_info(${t})`), 1).map((x: A) => String(x?.name ?? ""))))
+        if (!s.has(c)) { r.exec(`ALTER TABLE ${t} ADD COLUMN ${c}${d};`); s.add(c) }
       }
     }
-    if (cur < 2) add(V2_COLUMNS)
-    if (cur < 3) for (const sql of V3_SQL) raw.exec(sql)
-    if (cur < 4) add(V4_COLUMNS)
-    if (cur < SCHEMA_VERSION) raw.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
-    raw.exec("COMMIT;")
-  } catch (err) {
-    try { raw.exec("ROLLBACK;") } catch {}
-    throw err
+    if (cur < 2) add([[w, "merged_at", I], [w, "merged_commit", T], [w, "merged_branch_sha", T], ["barriers", "after_seq", Z], [sw, "coord_read_seq", Z]])
+    if (cur < 3) r.exec(V3)
+    if (cur < 4) add([[w, "pause_reason", T], [sw, "pause_reason", T], [sw, "paused_at", I]])
+    r.exec(V4I)
+    if (cur < SV) r.exec(P(`user_version=${SV}`))
+  })
+}
+function oInt(dbPath: S, o: O | undefined, ret: B): SS {
+  const m = dbPath === ":memory:", res = m ? ":memory:" : pR(dbPath), dd = o?.dataDir != null ? (o.dataDir && pR(o.dataDir)) : m ? "" : pD(res), e0 = !m && ex(res)
+  if (!m && !e0) eD(pD(res))
+  if (dd && dd !== pD(res)) eD(dd)
+  const { C, n } = lDrv(); let r: A = null
+  try {
+    const db = new C(res); r = db; if (!m) ch6(res); db.exec(PRAG)
+    if (e0 && !m) {
+      const qr = os(db, P("quick_check(1)")), qc = qr ? String(Object.values(qr)[0] ?? "") : ""
+      if (qc.toLowerCase() !== "ok") throw Object.assign(new Error(`SQLITE_CORRUPT: ${qc}`), { errcode: 11 })
+    }
+    const v = rdV(db); vOk(v); let mut = false
+    if (!v) { inTx(db, m, () => { if (!rdV(db)) db.exec(SCHEMA_SQL) }); mut = true }
+    else if (v < SV) { mig(db, m); mut = true }
+    else if (!os(db, "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_barriers_open_ts'")) { inTx(db, m, () => db.exec(V4I)); mut = true }
+    if (!m && (mut || !e0)) chW(res)
+    return new SwarmStore(db, n, res, dd, mut, mut)
+  } catch (e) {
+    if (r) try { cR(r, n) } catch {}
+    if (!ret && !m && isCor(e, sz(`${res}-wal`) > 0)) { const q = qDb(res); try { o?.onCorrupt?.(q) } catch {}; return oInt(dbPath, o, true) }
+    throw e
   }
 }
 
-export function openStore(dbPath: string, opts?: OpenStoreOptions): SwarmStore {
-  const isMem = dbPath === ":memory:", resolved = isMem ? ":memory:" : path.resolve(dbPath)
-  const dataDir = opts?.dataDir !== undefined ? (opts.dataDir ? path.resolve(opts.dataDir) : "") : (isMem ? "" : path.dirname(resolved))
-  const existed = !isMem && fs.existsSync(resolved)
-  if (!isMem && !existed) ensurePrivateDir(path.dirname(resolved))
-  if (dataDir && dataDir !== path.dirname(resolved)) ensurePrivateDir(dataDir)
-  const { Ctor, name } = loadSqliteDriver(), raw = new Ctor(resolved)
-  try {
-    if (!isMem) chmodSafe(resolved, 0o600)
-    raw.exec(CONN_PRAGMAS)
-    const ver = readUserVersion(raw)
-    if (ver < 0 || ver > SCHEMA_VERSION) {
-      throw new Error(`opencode-ultraswarm: unsupported DB schema version ${ver} (max ${SCHEMA_VERSION})`)
-    }
-    let mutated = false
-    if (ver === 0) {
-      raw.exec("PRAGMA journal_mode=WAL;")
-      raw.exec(SCHEMA_SQL)
-      mutated = true
-    } else if (ver < SCHEMA_VERSION) {
-      migrate(raw)
-      mutated = true
-    }
-    if (!isMem && (mutated || !existed)) { chmodSafe(`${resolved}-wal`, 0o600); chmodSafe(`${resolved}-shm`, 0o600) }
-    return new SwarmStore(raw, name, resolved, dataDir, mutated, mutated)
-  } catch (err) { try { name === "bun:sqlite" ? raw.close(false) : raw.close() } catch {}; throw err }
+export const openStore = (dbPath: S, o?: O) => oInt(dbPath, o, false)
+export function checkDbHealth(s: SS): DbHealth {
+  let q = "error", f = 0, ok = false; const ns = V4.map(([n]) => `idx_${n}`)
+  try { const r = s.get(P("quick_check(1)")); q = r ? String(Object.values(r)[0] ?? "error") : "error" } catch {}
+  try { f = s.all(P("foreign_key_check")).length } catch { f = -1 }
+  try { ok = s.all(`SELECT name FROM sqlite_master WHERE type='index' AND name IN (${ns.map(() => "?").join(",")})`, ...ns).length === ns.length } catch {}
+  return { quickCheck: q, fkViolations: f, indexesOk: ok, bytes: s.dbPath === ":memory:" ? { db: 0, wal: 0 } : { db: sz(s.dbPath), wal: sz(`${s.dbPath}-wal`) } }
 }
-
-export const capSet = (s: Set<string>, k: string, max = 128): void => { if (!s.has(k) && s.size >= max) s.delete(s.keys().next().value!); s.add(k) }
-export const shiftSwarmClock = (s: SwarmStore, id: string, dt: number, ts: number): void => {
+export const capSet = (s: Set<S>, k: S, max = 128) => { if (!s.has(k) && s.size >= max) s.delete(s.keys().next().value!); s.add(k) }
+export const shiftSwarmClock = (s: SS, id: S, dt: N, ts: N) => {
   const d = Math.floor(dt); if (d <= 0) return
-  const m = (k: string) => `${k}=MIN(?,${k}+?)`
-  s.run(`UPDATE swarms SET ${m("created_at")},${m("updated_at")} WHERE id=?`, ts, d, ts, d, id)
-  s.run(`UPDATE workers SET ${m("last_activity_at")} WHERE swarm_id=? AND state='working'`, ts, d, id)
-  s.run("UPDATE leases SET expires_at=expires_at+? WHERE swarm_id=?", d, id)
-  s.run(`UPDATE barriers SET ${m("created_at")} WHERE swarm_id=? AND status='open'`, ts, d, id)
+  const m = (k: S) => `${k}=MIN(?,${k}+?)`, u = (t: S, c: S, w: S, ...a: SP[]) => s.run(`UPDATE ${t} SET ${c} WHERE ${w}`, ...a)
+  u("swarms", `${m(CA)},${m(UA)}`, "id=?", ts, d, ts, d, id)
+  u("workers", m("last_activity_at"), `${SW}=? AND state='working'`, ts, d, id)
+  u("leases", "expires_at=expires_at+?", `${SW}=? AND norm_path!=?`, d, id, "\0scoped")
+  u("barriers", m(CA), `${SW}=? AND status='open'`, ts, d, id)
 }
-
-export const pruneFinishedSwarms = (store: SwarmStore, keep = 25): PruneResult => {
-  const rows = store.all<{ id: string; repo_root: string }>("SELECT id, repo_root FROM swarms WHERE status = 'stopped' ORDER BY updated_at DESC LIMIT -1 OFFSET ?", Math.max(0, Math.floor(keep)))
-  if (!rows.length) return { ids: [], refs: [] }
-  const ids = rows.map((r) => r.id), refs: Array<{ repoRoot: string; refName: string }> = []
-  store.tx(() => {
-    for (const r of rows) {
-      for (const c of store.all<{ ref_name: string | null }>("SELECT ref_name FROM checkpoints WHERE swarm_id = ? AND ref_name IS NOT NULL", r.id)) {
-        if (c.ref_name) refs.push({ repoRoot: r.repo_root, refName: c.ref_name })
-      }
-      store.run("DELETE FROM checkpoints WHERE swarm_id = ?", r.id)
-      store.run("DELETE FROM swarms WHERE id = ? AND status = 'stopped'", r.id)
-    }
+export function pruneFinishedSwarms(s: SS, keep = 25): PruneResult {
+  const rs = s.all<A>(`SELECT id,repo_root FROM swarms WHERE status='stopped' ORDER BY ${UA} DESC LIMIT -1 OFFSET ?`, Math.max(0, Math.floor(keep)))
+  if (!rs.length) return { ids: [], refs: [] }
+  const ids: S[] = rs.map((r) => r.id), refs: PruneResult["refs"] = []
+  for (const r of rs) s.tx(() => {
+    for (const c of s.all<A>(`SELECT ref_name FROM checkpoints WHERE ${SW}=? AND ref_name IS NOT NULL`, r.id)) if (c.ref_name) refs.push({ repoRoot: r.repo_root, refName: c.ref_name })
+    for (const t of ["message_mentions", "checkpoints"]) s.run(`DELETE FROM ${t} WHERE ${SW}=?`, r.id)
+    s.run("DELETE FROM swarms WHERE id=? AND status='stopped'", r.id)
   })
-  if (store.dataDir) for (const id of ids) if (SAFE_ID_RE.test(id)) { try { fs.rmSync(path.join(store.dataDir, "posts", id), { recursive: true, force: true }) } catch {} }
+  if (s.dataDir) for (const id of ids) if (SI.test(id)) try { rm(path.join(s.dataDir, "posts", id), { recursive: true, force: true }) } catch {}
   return { ids, refs }
 }
+export { SV as SCHEMA_VERSION, SI as SAFE_ID_RE, chS as chmodSafe, eD as ensurePrivateDir }

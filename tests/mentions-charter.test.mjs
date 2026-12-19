@@ -21,6 +21,7 @@ import {
   makeSwarmDeltaPart,
   removeSystemBlock,
   stripSwarmTaggedParts,
+  stripToolLoopGuard,
   upsertEphemeralDelta,
   WORKER_CHARTER,
 } from '../src/charter.ts';
@@ -127,14 +128,32 @@ test('charter: static v0.2.0 caps, idempotent ensure/remove system blocks, ephem
   assert.ok(messages[2].content.some((p) => p.metadata?.bigboyEphemeral === true));
   assert.equal(messages[1].reasoning_content, 'keep-assistant');
 
-  // Trailing assistant message: upsertEphemeralDelta tags pushed user message & stripSwarmTaggedParts removes empty shell (#91 #2 / #92 #2)
+  // Trailing assistant/tool/tool_result messages: upsertEphemeralDelta MUST NOT push a synthetic user message (v0.4.1 zero-mid-tool invariant)
   const asstTail = [{ role: 'assistant', content: [{ type: 'text', text: 'done' }] }];
   upsertEphemeralDelta(asstTail, '[SWARM | tail]');
-  assert.equal(asstTail.length, 2);
-  assert.equal(asstTail[1].role, 'user');
-  assert.equal(asstTail[1].metadata?.[EPHEMERAL_META_KEY], true);
-  stripSwarmTaggedParts(asstTail);
-  assert.equal(asstTail.length, 1, 'must splice empty user shell after stripping swarm-tagged delta');
+  assert.equal(asstTail.length, 1, 'must not push role:user after trailing assistant');
+
+  const toolTail = [{ role: 'tool', content: [{ type: 'text', text: 'result' }] }];
+  upsertEphemeralDelta(toolTail, '[SWARM | tool-tail]');
+  assert.equal(toolTail.length, 1, 'must not push role:user after trailing tool');
+
+  const toolResultOnly = [{ role: 'user', content: [{ type: 'tool_result', content: 'ok' }] }];
+  upsertEphemeralDelta(toolResultOnly, '[SWARM | tr-tail]');
+  assert.equal(toolResultOnly[0].content.length, 1, 'must not append delta into tool_result-only user message');
+
+  // stripToolLoopGuard cleans slim trailing [REPEATED TOOL CALLS...] both directly and via upsertEphemeralDelta
+  assert.equal(stripToolLoopGuard('{"head":1}\n\n[REPEATED TOOL CALLS DETECTED: stop]'), '{"head":1}');
+  const slimTrail = [{ role: 'tool', content: [{ type: 'text', output: '{"ok":true}\n\n[REPEATED TOOL CALLS: warn]' }] }];
+  upsertEphemeralDelta(slimTrail, '[SWARM | no-push]');
+  assert.equal(slimTrail[0].content[0].output, '{"ok":true}');
+
+  // stripSwarmTaggedParts splices an empty ultraswarmEphemeral user shell
+  const emptyShell = [
+    { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+    { role: 'user', content: [makeSwarmDeltaPart('[SWARM | tail]')], metadata: { [EPHEMERAL_META_KEY]: true } },
+  ];
+  stripSwarmTaggedParts(emptyShell);
+  assert.equal(emptyShell.length, 1, 'must splice empty user shell after stripping swarm-tagged delta');
 
   // bigboy-leash both-order: (A) bigboy ran first -> coalesce into shallow-cloned trailing ephemeral user message with \n\n (no [tool,user,user])
   const bbFirstLast = { role: 'user', content: [{ type: 'text', text: 'bb-only' }], metadata: { bigboyEphemeral: true } };
@@ -158,10 +177,15 @@ test('charter: static v0.2.0 caps, idempotent ensure/remove system blocks, ephem
   assert.equal(origContent.length, 1, 'original content array must remain untouched');
   assert.equal(cloneCase[0].metadata.keep, 1);
 
-  // (B) ultraswarm ran first -> bigboy later appended a part onto ultraswarm's pushed user message -> strip keeps message & drops only ultraswarmEphemeral key
-  const usFirst = [{ role: 'assistant', content: [{ type: 'text', text: 'ok' }] }];
-  upsertEphemeralDelta(usFirst, '[SWARM | before-bb]');
-  usFirst[1].content.push({ type: 'text', text: 'bb-injected', metadata: { bigboyEphemeral: true } });
+  // (B) ultraswarm-tagged user message carrying a surviving bigboyEphemeral part -> strip keeps message & drops only ultraswarmEphemeral key
+  const usFirst = [
+    { role: 'assistant', content: [{ type: 'text', text: 'ok' }] },
+    {
+      role: 'user',
+      content: [makeSwarmDeltaPart('[SWARM | before-bb]'), { type: 'text', text: 'bb-injected', metadata: { bigboyEphemeral: true } }],
+      metadata: { [EPHEMERAL_META_KEY]: true },
+    },
+  ];
   stripSwarmTaggedParts(usFirst);
   assert.equal(usFirst.length, 2, 'must NOT splice message when non-swarm content remains');
   assert.equal(usFirst[1].content.length, 1);
@@ -204,5 +228,7 @@ test('charter: static v0.2.0 caps, idempotent ensure/remove system blocks, ephem
 
   const bigPosts = Array.from({ length: 10 }, (_, i) => ({ seq: i + 1, sender: 'w1', kind: 'post', body: 'x'.repeat(200), spoolPath: null }));
   const delta = formatWakeupDelta({ headSeq: 10, state: 'active', budgetPct: 25, posts: bigPosts, maxChars: 600 });
-  assert.ok(delta.includes('(+') && delta.includes('more unread'));
+  assert.ok(delta.text.includes('(+') && delta.text.includes('more unread'));
+  assert.ok(delta.clipped > 0, 'clipped count must be > 0');
+  assert.ok(delta.deliveredMaxSeq > 0 && delta.deliveredMaxSeq < 10, 'deliveredMaxSeq must track only delivered posts');
 });

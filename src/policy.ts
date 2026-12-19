@@ -1,4 +1,10 @@
-import { POLICY_SYMBOL, type SpawnPolicyRequest, type SwarmPolicy } from "./types.ts"
+import {
+  POLICY_SYMBOL, REGISTRY_SYMBOL,
+  type PolicyDecision, type RegistrySymbolApi, type SpawnNotifyInfo, type SpawnPolicyRequest, type SwarmPolicy,
+} from "./types.ts"
+
+export { POLICY_SYMBOL, REGISTRY_SYMBOL }
+export type { PolicyDecision, RegistrySymbolApi, SpawnNotifyInfo, SpawnPolicyRequest, SwarmPolicy }
 
 const policyList = (): SwarmPolicy[] => { const g = globalThis as Record<symbol, unknown>; return Array.isArray(g[POLICY_SYMBOL]) ? (g[POLICY_SYMBOL] as SwarmPolicy[]) : (g[POLICY_SYMBOL] = []) }
 export const getSwarmPolicies = (): readonly SwarmPolicy[] => policyList()
@@ -26,6 +32,6 @@ export async function checkPolicyCanSpawn(req: SpawnPolicyRequest): Promise<{ al
   }
   return { allowed: true }
 }
-export function notifyPolicySpawn(info: { parentSessionId: string; childSessionId: string; swarmId: string; worker: string; agent: string }): void {
+export function notifyPolicySpawn(info: SpawnNotifyInfo): void {
   for (const p of policyList()) { try { p.onSpawn?.(info) } catch {} }
 }

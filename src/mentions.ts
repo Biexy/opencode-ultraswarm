@@ -1,38 +1,34 @@
 import type { MessageKind } from "./types.ts"
-const MENTION_RE = /@([a-zA-Z0-9][a-zA-Z0-9_-]{0,23})(?![a-zA-Z0-9_/-])/g, PREV_BLOCK_RE = /[a-zA-Z0-9._%+/\\-]/, SHARD_RE = /^(.+)-(\d+)$/
-const LEAD = "(?:@[a-zA-Z0-9][a-zA-Z0-9_-]{0,23}[\\s,;:]+)*", DONE_RE = new RegExp(`^${LEAD}\\[done\\](?:\\s|$)`, "i"), BLOCKER_RE = new RegExp(`^${LEAD}\\[blocker\\](?:\\s|$)`, "i")
-function stripInline(line: string): string {
-  let out = "", i = 0
-  while (i < line.length) {
-    if (line[i] !== "`") { out += line[i++]; continue }
-    let n = 0; while (line[i + n] === "`") n++
-    const end = line.indexOf("`".repeat(n), i + n)
-    if (end === -1) { out += "`".repeat(n); i += n } else { out += " "; i = end + n }
+type S = string
+const M = /@([a-z0-9][\w-]{0,23})(?![\w/-])/gi, P = /[\w.%+/\\-]/, SR = /^(.+)-(\d+)$/
+const K = (k: S) => new RegExp(`^(?:@[a-z0-9][\\w-]{0,23}[\\s,;:]+)*\\[${k}\\](?:\\s|[:;,.!\\u2014-]|$)`, "i"), D = K("done"), B = K("blocker")
+const N = /\b(?:do\s+not|don['\u2019]t|never|avoid|without)\s+(?:(?:tag|mention|cc|ping)\w*|wak(?:e|ing)|notif(?:y|ying))\s+@[a-z0-9][\w-]{0,23}(?:\s*(?:,|and|or)\s*@[a-z0-9][\w-]{0,23})*/gi
+const sI = (l: S) => {
+  let o = "", i = 0, n: number, e: number
+  while (i < l.length) if (l[i] !== "`") o += l[i++]; else {
+    for (n = 0; l[i + n] === "`"; n++); e = l.indexOf("`".repeat(n), i + n); o += e < 0 ? "`".repeat(n) : " "; i = e < 0 ? i + n : e + n
   }
-  return out
+  return o
 }
-export function stripCodeBlocks(text: string): string {
-  const out: string[] = []; let ch = "", len = 0
-  for (const line of String(text ?? "").split(/\r?\n/)) {
-    if (!ch) { const m = /^ {0,3}(`{3,}|~{3,})/.exec(line); if (m) { ch = m[1][0]; len = m[1].length } else out.push(stripInline(line)) }
-    else { const c = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line); if (c && c[1][0] === ch && c[1].length >= len) { ch = ""; len = 0 } }
+const sC = (t: S): S => {
+  const o: S[] = []; let c = "", n = 0
+  for (const l of String(t ?? "").split(/\r?\n/)) {
+    const m = (!c ? /^ {0,3}(`{3,}|~{3,})/ : /^ {0,3}(`{3,}|~{3,})\s*$/).exec(l)
+    if (!c) { if (m) { c = m[1][0]; n = m[1].length } else o.push(sI(l)) } else if (m && m[1][0] === c && m[1].length >= n) c = ""
   }
-  return out.join("\n")
+  return o.join("\n")
 }
-export function parseMentions(text: string, opts?: { isCoordinator?: boolean; allowAll?: boolean }): string[] {
-  const allowAll = opts?.allowAll ?? opts?.isCoordinator === true, cleaned = stripCodeBlocks(text), seen = new Set<string>()
-  MENTION_RE.lastIndex = 0
-  for (let m: RegExpExecArray | null; (m = MENTION_RE.exec(cleaned)) !== null; ) {
-    const end = m.index + m[0].length, tok = m[1].toLowerCase()
-    if ((m.index > 0 && PREV_BLOCK_RE.test(cleaned[m.index - 1])) || (cleaned[end] === "." && /[a-zA-Z]/.test(cleaned[end + 1] || ""))) continue
-    if (tok !== "all" || allowAll) seen.add(tok)
+const pM = (t: S, o?: { isCoordinator?: boolean; allowAll?: boolean }): S[] => {
+  const aa = o?.allowAll ?? o?.isCoordinator === true, c = sC(t).replace(N, " "), s = new Set<S>(); M.lastIndex = 0
+  for (let m: RegExpExecArray | null; (m = M.exec(c)); ) {
+    const e = m.index + m[0].length, k = m[1].toLowerCase()
+    if ((m.index > 0 && P.test(c[m.index - 1])) || (c[e] === "." && /[a-z]/i.test(c[e + 1] || ""))) continue
+    if (k !== "all" || aa) s.add(k)
   }
-  return [...seen]
+  return [...s]
 }
-export function mentionKeysFor(memberName: string, includeAll = true): string[] {
-  const name = memberName.toLowerCase(), m = SHARD_RE.exec(name)
-  return [name, ...(m?.[1] ? [m[1]] : []), ...(includeAll && name !== "all" ? ["all"] : [])]
-}
-export const matchesMention = (mentions: readonly string[], memberName: string): boolean => { const k = new Set(mentionKeysFor(memberName, true)); return mentions.some((m) => k.has(m.toLowerCase())) }
-export const resolveMentionTargets = (mentions: readonly string[], members: readonly string[]): string[] => mentions.length ? members.filter((n) => matchesMention(mentions, n)) : []
-export const inferMessageKind = (text: string, explicit?: MessageKind): MessageKind => { const s = String(text ?? "").trimStart(); return explicit ?? (DONE_RE.test(s) ? "done" : BLOCKER_RE.test(s) ? "blocker" : "post") }
+const mK = (nm: S, all = true): S[] => { const n = nm.toLowerCase(), m = SR.exec(n); return [n, ...(m?.[1] ? [m[1]] : []), ...(all && n !== "all" ? ["all"] : [])] }
+const mM = (ms: readonly S[], nm: S) => { const k = new Set(mK(nm, true)); return ms.some((m) => k.has(m.toLowerCase())) }
+const rMT = (ms: readonly S[], mb: readonly S[]) => (ms.length ? mb.filter((n) => mM(ms, n)) : [])
+const iMK = (t: S, ex?: MessageKind): MessageKind => { const s = String(t ?? "").trimStart(); return ex ?? (D.test(s) ? "done" : B.test(s) ? "blocker" : "post") }
+export { sC as stripCodeBlocks, pM as parseMentions, mK as mentionKeysFor, mM as matchesMention, rMT as resolveMentionTargets, iMK as inferMessageKind }

@@ -332,12 +332,17 @@ test('v0.2.0: barriers after_seq, unknown-target reject, cancel-prior, auto-park
     await host.flushMicrotasks();
     assert.equal(host.calls.synthetic.filter((c) => c.sessionID === 'coord-r').length, cWakes0 + 1, 'coordDirty must flush on execution.succeeded');
 
-    // hasOpenBarrier auto-park: without barrier, execution.succeeded does NOT auto-park
+    // Turn-end auto-park (v0.4.1): execution.succeeded auto-parks coord while live workers exist (mentionsOnly=true); unmentioned post does NOT wake, @coordinator DOES wake
     host.emit('session.execution.succeeded', { sessionID: 'coord-r' });
     await host.flushMicrotasks();
+    assert.equal(getRegistry().isCoordinatorParked('coord-r'), true, 'turn-end auto-park must persist parked state while live workers exist');
     const cWakesNoBar = host.calls.synthetic.filter((c) => c.sessionID === 'coord-r').length;
-    await host.invokeTool('board_post', { text: '@coordinator ping without wait' }, { sessionID: w1.sessionId });
-    assert.equal(host.calls.synthetic.filter((c) => c.sessionID === 'coord-r').length, cWakesNoBar, 'coord without open barrier must not auto-park');
+    await host.invokeTool('board_post', { text: 'unmentioned note without tag' }, { sessionID: w1.sessionId });
+    assert.equal(host.calls.synthetic.filter((c) => c.sessionID === 'coord-r').length, cWakesNoBar, 'unmentioned post must not wake mentionsOnly parked coord');
+    await host.invokeTool('board_post', { text: '@coordinator ping while auto-parked' }, { sessionID: w1.sessionId });
+    assert.equal(host.calls.synthetic.filter((c) => c.sessionID === 'coord-r').length, cWakesNoBar + 1, '@coordinator must wake auto-parked coord');
+    host.emit('session.execution.succeeded', { sessionID: 'coord-r' });
+    await host.flushMicrotasks();
 
     // With open barrier: execution.started clears cw, then execution.succeeded auto-parks coord
     const stBar2 = parseRes(await host.invokeTool('swarm', { action: 'status' }, { sessionID: 'coord-r' }), 'stBar2');
@@ -387,8 +392,10 @@ test('v0.2.0: barriers after_seq, unknown-target reject, cancel-prior, auto-park
     assert.match(uiUrl, /^http:\/\/127\.0\.0\.1:\d+\/#token=\S+$/);
     const snap = await readFirstSseSnapshot(uiUrl);
     assert.equal(snap.stats.headSeq, startHead + 100, 'UI snapshot headSeq must reflect true head when >16KB');
-    assert.ok(snap.messages.length < 100, '16KB cap must truncate message list');
-    assert.equal(snap.messages[snap.messages.length - 1].seq, startHead + 100, 'truncated UI messages must include newest post');
+    assert.equal(snap.messages.length, 100 + startHead, 'UI 256KB snapshot ceiling must deliver all 100x600B messages');
+    assert.equal(snap.messages[snap.messages.length - 1].seq, startHead + 100, 'UI messages must include newest post');
+    const llmRead = parseRes(await host.invokeTool('board_read', { since: 0, limit: 100 }, { sessionID: 'coord-r' }), 'llmRead');
+    assert.ok(llmRead.messages.length < 100, 'LLM board_read must still enforce <=16KB cap');
     await host.invokeCommand('swarm', 'ui stop', { sessionID: 'coord-r' });
   } finally {
     if (dispose) await dispose();
@@ -470,28 +477,24 @@ test('v0.2.0: no-barrier deadlock detector, buildContextDelta <= 3 SQL reads, co
     store.forceClose();
   }
 
-  // Registry realpathSync dedup + rt.dispose() on release
+  // Registry canonical realpathSync.native cache dedup + rt.dispose() on release
   resetGlobalSymbols();
-  const origRealpath = fs.realpathSync;
-  let rpCalls = 0;
-  fs.realpathSync = function wrappedRealpath(p, opts) {
-    rpCalls += 1;
-    return origRealpath.call(fs, p, opts);
-  };
   let disposedCount = 0;
   try {
     const reg = getRegistry();
     const host = createMockV2Host();
     const c = { ...defaultConfig(), data_dir: dir };
     const slot = reg.register(repoDir, host.makeContext({ directory: repoDir }), c);
+    const cacheSizeAfterRegister = reg.cc.size;
+    assert.equal(cacheSizeAfterRegister, 2, `expected 2 cached realpath entries (repoDir + dataDir), got ${cacheSizeAfterRegister}`);
+    assert.equal(reg.cn(repoDir), (fs.realpathSync.native ?? fs.realpathSync)(repoDir));
     reg.getContextForDir(repoDir);
     reg.getContextForDir(repoDir);
-    assert.equal(rpCalls, 2, `expected 2 cached realpathSync calls (repoDir + dataDir), got ${rpCalls}`);
+    assert.equal(reg.cc.size, 2, 'repeated getContextForDir calls must hit cached canonical paths');
     reg.runtimes.set(slot.dataDirKey, { dispose: () => { disposedCount += 1; } });
     await reg.release(slot);
     assert.equal(disposedCount, 1, 'registry.release must invoke rt.dispose()');
   } finally {
-    fs.realpathSync = origRealpath;
     resetGlobalSymbols();
     rmTempDir(dir);
   }

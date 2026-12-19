@@ -74,9 +74,14 @@ test('leases: shared read vs exclusive write, atomic overlap rollback, TTL prote
     // Expired lease is NOT stolen while w1 is 'working'
     assert.equal(acquireLeases(store, { swarmId: 'sw1', worker: 'w2', repoRoot: repoDir, paths: ['src/x.ts'], mode: 'write', ttlMs: 1_000, now: t0 + 50_000 }).ok, false);
 
-    // Heartbeat extends TTL; once w1 is 'waiting' and expired, w2 can claim
+    // Heartbeat extends TTL; waiting and paused workers remain protected from expired-lease stealing (v0.4.1)
     assert.equal(heartbeatLeases(store, 'sw1', 'w1', 10_000, t0 + 100), 2);
     store.run('UPDATE workers SET state = ? WHERE swarm_id = ? AND name = ?', 'waiting', 'sw1', 'w1');
+    assert.equal(acquireLeases(store, { swarmId: 'sw1', worker: 'w2', repoRoot: repoDir, paths: ['src/x.ts'], mode: 'write', workspace: 'worktree', ttlMs: 10_000, now: t0 + 50_000 }).ok, false);
+    store.run('UPDATE workers SET state = ? WHERE swarm_id = ? AND name = ?', 'paused', 'sw1', 'w1');
+    assert.equal(acquireLeases(store, { swarmId: 'sw1', worker: 'w2', repoRoot: repoDir, paths: ['src/x.ts'], mode: 'write', workspace: 'worktree', ttlMs: 10_000, now: t0 + 50_000 }).ok, false);
+    // Once w1 is 'stopped' and expired, w2 can claim
+    store.run('UPDATE workers SET state = ? WHERE swarm_id = ? AND name = ?', 'stopped', 'sw1', 'w1');
     assert.equal(acquireLeases(store, { swarmId: 'sw1', worker: 'w2', repoRoot: repoDir, paths: ['src/x.ts'], mode: 'write', workspace: 'worktree', ttlMs: 10_000, now: t0 + 50_000 }).ok, true);
 
     // Asymmetric release: worktree write lease stays held on 'done', releases on 'merge'

@@ -6,22 +6,72 @@ export const V2_EVENT_TYPES = [
   "session.step.ended",
 ] as const
 
-export type SwarmStatus = "active" | "paused" | "stopped"; export type WorkerState = "working" | "waiting" | "paused" | "stopped" | "killed"
-export type WorkspaceMode = "inherit" | "worktree"; export type MessageKind = "brief" | "post" | "done" | "blocker" | "system"
-export type LeaseMode = "read" | "write"; export type MergeMode = "check" | "ff" | "squash"; export type BarrierStatus = "open" | "fired" | "cancelled"
+export type SwarmStatus = "active" | "paused" | "stopped"
+export type WorkerState = "working" | "waiting" | "paused" | "stopped" | "killed"
+export type PauseReason =
+  | "manual" | "budget" | "billing_exhausted" | "rate_limited" | "network_offline"
+  | "restarted" | "interrupted" | "max_turns" | "halted" | "deleted" | "coordinator_failed"
+export type PauseReasonValue = PauseReason | (string & {})
+export type WorkspaceMode = "inherit" | "worktree"
+export type MessageKind = "brief" | "post" | "done" | "blocker" | "system"
+export type LeaseMode = "read" | "write"
+export type MergeMode = "check" | "ff" | "squash"
+export type BarrierStatus = "open" | "parked" | "fired" | "cancelled"
 export type PolicyDecision = boolean | { allowed: boolean; reason?: string }
+export type DiagCode =
+  | "DB_OPEN_CORRUPT" | "DB_MIGRATE_ERR" | "LOCK_FOREIGN_PID" | "LOCK_STALE"
+  | "PREMERGE_CKPT_FAIL" | "ALL_MODELS_EXHAUSTED" | "MODEL_HOP_OK" | "MODEL_HOP_FAIL"
+  | "NETWORK_OFFLINE" | "NETWORK_RECOVERED" | "RPC_DROP" | "RPC_REG_FAIL"
+  | "SEND_ERR" | "PRUNE_ERR" | "PUMP_ERR" | "CKPT_ERR" | "SALVAGE_OK" | "SALVAGE_FAIL"
+  | "SSE_BP_DROP" | "GIT_ERR" | "UI_URL_WRITE_ERR" | "SPOOL_CORRUPT"
+  | "WATCHDOG_ERR" | "ORPHAN_WT_DIRTY" | "POLICY_DENY" | "POLICY_HALT"
+  | "BUSY_EXPIRED" | "CLOCK_SHIFT" | "STALL_DETECTED"
+
 export interface ModelRef { providerID: string; id: string; variant?: string }
 export interface CallerContext { agent?: string; model?: string; variant?: string }
+export interface SalvageInfo { refName: string; commitSha: string; dirtyCount: number; branch?: string | null; dirtyFiles?: string[] }
+export interface DiagEntry { ts?: number; age_s?: number; code: DiagCode; op: string; swarm_id?: string; worker?: string; errno?: string; status?: number }
+export interface DoctorCounters { rpc_drops: number; send_err: number; prune_err: number; pump_err: number; ckpt_err: number; sse_bp_drops: number; git_err: number }
+export interface DoctorReport {
+  v: string; schema: number
+  host: {
+    runtime: string; platform: string; uptime_s: number; mem_mb: { rss: number; heap_used: number }
+    v2_caps: { create: boolean; update: boolean; move: boolean; interrupt: boolean; synthetic: boolean; switchModel: boolean; rpc: boolean; events: boolean; models: boolean }
+    coexist: { policies: number; pump_alive: boolean; watchdog_on: boolean; rpc_bound: boolean; clients: { tui: number; gui: number } }
+  }
+  db: {
+    driver: string; quick_check: string; fk_violations: number
+    bytes: { db: number; wal: number; spools: number; spool_files: number }
+    counts: { active: number; paused: number; stopped: number; workers_live: number; messages: number; leases: number; barriers_open: number }
+    indexes_ok: boolean
+  }
+  locks_and_ui: {
+    pid_locks: Array<{ swarm_id: string; pid_self: boolean; alive: boolean; age_s: number }>
+    stale_locks: number; foreign_locks: number
+    ui: { running: boolean; port: number | null; clients: number; url_file: "ok" | "missing" | "stale" }
+  }
+  worktrees_and_refs: {
+    active_wt: number; unmerged_stopped_wt: number; orphan_clean_wt: number
+    orphan_dirty_wt: Array<{ id: string; dirty_count: number; ahead: number }>
+    orphan_branches: number; orphan_ckpt_refs: number
+  }
+  breakers: Array<{ key: string; kind: string; ttl_s: number; code?: string }>
+  registry: { instances: number; sessions: number; callers: number; diff_cache: number; rpc_timers: number; busy: number }
+  counters: DoctorCounters
+  last_errors: DiagEntry[]
+}
 export interface SwarmRecord {
   id: string; title: string; repoRoot: string; coordinatorSessionId: string; status: SwarmStatus; createdAt: number; updatedAt: number
   maxMinutes: number; maxTokens: number; maxCostUsd: number | null; tokensUsed: number; turnsUsed: number; costUsd: number; budgetWarned: boolean; spawnsThisTurn: number; coordReadSeq?: number
-  pauseReason?: string | null; pausedAt?: number | null
+  pauseReason?: PauseReasonValue | null; pausedAt?: number | null
+  budgetPct?: number; clockPaused?: boolean; postStop?: boolean; endedAt?: number | null; endedReason?: string | null; settledCount?: number; baseRef?: string | null
 }
 export interface WorkerRecord {
   swarmId: string; name: string; sessionId: string; agent: string; model: string | null; variant: string | null; workspace: WorkspaceMode
   worktreePath: string | null; branch: string | null; baseRef: string | null; state: WorkerState; readOnly?: boolean; waitSince: number; mentionsOnly: boolean
   dirty: boolean; lastReadSeq: number; lastActivityAt: number; nudgeCount: number; turnsUsed: number; fallbackIndex: number; createdAt: number; updatedAt: number
-  mergedAt?: number | null; mergedCommit?: string | null; mergedBranchSha?: string | null; pauseReason?: string | null
+  mergedAt?: number | null; mergedCommit?: string | null; mergedBranchSha?: string | null; pauseReason?: PauseReasonValue | null
+  salvageRef?: string | null; salvage?: SalvageInfo | null
 }
 export interface MessageRecord { swarmId: string; seq: number; ts: number; sender: string; kind: MessageKind; mentions: string[]; replyTo: number | null; body: string; spoolPath: string | null; sha256: string | null }
 export interface LeaseRecord { swarmId: string; path: string; worker: string; mode: LeaseMode; workspace: WorkspaceMode; grantedAt: number; expiresAt: number }
@@ -33,15 +83,39 @@ export interface SwarmConfig {
   lease_ttl_ms: number; stall_nudge_ms: number; ui_idle_ttl_ms: number; budget: SwarmBudgetConfig; tiers: Record<string, string>; fallback_models: string[]; redact_patterns: string[]
 }
 export interface SpawnPolicyRequest { callerSessionId: string; rootSessionId: string; swarmId: string; worker: string; agent: string; workspace: WorkspaceMode; activeCount: number }
+export interface SpawnNotifyInfo { parentSessionId: string; childSessionId: string; swarmId: string; worker: string; agent: string; worktreePath?: string | null }
 export interface SwarmPolicy {
   id: string; isHalted?: (rootSessionId: string) => boolean | Promise<boolean>; redact?: (text: string, sessionId?: string) => string
   canSpawn?: (req: SpawnPolicyRequest) => PolicyDecision | Promise<PolicyDecision>
-  onSpawn?: (info: { parentSessionId: string; childSessionId: string; swarmId: string; worker: string; agent: string }) => void
+  onSpawn?: (info: SpawnNotifyInfo) => void
+}
+export interface RegistrySymbolApi {
+  isCoordinatorParked(sid: string): boolean
+  isWorkerSession(sid: string): boolean
+  getWorktreePath(sid: string): string | null
+  haltSession(sid: string): Promise<boolean> | boolean
 }
 export interface SessionBinding { swarmId: string; role: "coordinator" | "worker"; name: string; repoRoot: string; worktreePath: string | null }
 export interface UiBarrier { waiter: string; targets: string[]; sinceSeq: number }
-export interface WorkerDiffStat { files: number; ins: number; del: number; stat: string }
+export interface UiDiffFile { path: string; adds: number; dels: number; binary?: boolean }
+export interface WorkerDiffStat { files: number; ins: number; del: number; stat: string; entries?: UiDiffFile[]; truncated?: boolean; salvageRef?: string | null; baseRef?: string | null }
+export interface UiStats {
+  headSeq: number; tokens: number; turns: number; elapsedMs: number; budgetPct: number; costUsd: number
+  maxTokens: number; maxMinutes: number; maxCostUsd: number | null; clockPaused?: boolean
+}
+export interface UiSnapshotInput {
+  swarm: SwarmRecord | null; workers: readonly WorkerRecord[]; leases: readonly LeaseRecord[]; messages: readonly MessageRecord[]; headSeq?: number; now?: number
+  barriers?: readonly UiBarrier[]; unmerged?: number; diffStats?: Readonly<Record<string, WorkerDiffStat>>
+  clockPaused?: boolean; postStop?: boolean; endedAt?: number | null; endedReason?: string | null; settledCount?: number; salvageRef?: string | null; baseRef?: string | null
+}
+export interface UiSnapshot extends Omit<UiSnapshotInput, "now" | "headSeq"> { stats: UiStats }
+export interface UiStatus { running: boolean; url: string | null; port: number | null; clients: number }
+export interface UiOptions {
+  getSnapshot: () => UiSnapshot | UiSnapshotInput | Promise<UiSnapshot | UiSnapshotInput>
+  idleTtlMs?: number; maxClients?: number; maxBodyBytes?: number; keepaliveMs?: number; token?: string; onIdleStop?: () => void
+}
 export interface UiHandle { url: string; port: number; close: () => Promise<void>; publish: (event: string, data: unknown) => void }
+export interface UiController { start: () => Promise<UiHandle>; stop: () => Promise<void>; publish: (event: string, data: unknown) => void; status: () => UiStatus; getHandle: () => UiHandle | null }
 export interface V2Registration { dispose(): Promise<void> | void }
 export interface V2ToolResult { content: string; metadata?: Record<string, unknown> }
 export interface V2ToolContext { readonly sessionID: string; readonly messageID?: string; readonly agent?: string; readonly id?: string; readonly signal?: AbortSignal; readonly abort?: AbortSignal }
@@ -59,7 +133,8 @@ export interface V2Context {
   readonly command?: { transform?: (cb: (draft: { add?: (def: { name: string; description?: string; execute: (input: { sessionID?: string; prompt?: { text?: string }; delivery?: string }) => Promise<void> }) => void }) => void | Promise<void>) => Promise<V2Registration> }
   readonly session?: {
     hook?: (name: "context" | "compaction" | "prompt" | "retry", cb: (event: Record<string, unknown>) => Promise<void> | void) => Promise<V2Registration>
-    create?: (input: Record<string, unknown>) => Promise<unknown>; remove?: (input: { sessionID: string }) => Promise<unknown>; move?: (input: { sessionID: string; directory: string }) => Promise<unknown>
+    create?: (input: Record<string, unknown>) => Promise<unknown>; update?: (input: Record<string, unknown>) => Promise<unknown>
+    remove?: (input: { sessionID: string }) => Promise<unknown>; move?: (input: { sessionID: string; directory: string }) => Promise<unknown>
     interrupt?: (input: { sessionID: string; resume?: boolean }) => Promise<unknown>; get?: (input: { sessionID: string }) => Promise<unknown>; list?: (input?: Record<string, unknown>) => Promise<unknown>
     wait?: (input: { sessionID: string }) => Promise<void>; messages?: (input: Record<string, unknown>) => Promise<unknown>; context?: (input: { sessionID: string }) => Promise<Array<Record<string, unknown>>>
     prompt?: (input: { sessionID: string; text: string; delivery?: "steer" | "queue"; resume?: boolean; metadata?: Record<string, unknown> }) => Promise<unknown>
