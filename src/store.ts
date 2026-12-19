@@ -195,7 +195,7 @@ const shiftSwarmClock = (s: SS, id: S, dt: N, ts: N) => {
   const m = (k: S) => `${k}=MIN(?,${k}+?)`
   up(s, "swarms", `${m(CA)},${m(UA)}`, "id=?", ts, d, ts, d, id)
   up(s, "workers", m("last_activity_at"), `${SW}=? AND state='working'`, ts, d, id)
-  up(s, "leases", "expires_at=expires_at+?", `${SW}=? AND norm_path!=?`, d, id, "\0scoped")
+  up(s, "leases", "expires_at=expires_at+?", `${SW}=? AND norm_path!=?`, d, id, "\x01scoped")
   up(s, "barriers", m(CA), `${SW}=? AND status='open'`, ts, d, id)
 }
 const pruneFinishedSwarms = (s: SS, keep = 25): PruneResult => {

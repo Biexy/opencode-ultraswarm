@@ -9,7 +9,7 @@ export type AcquireResult = { ok: true; leases: LeaseRecord[] } | { ok: false; r
 export type AccessResult = { ok: true; path: S } | { ok: false; reason: S; conflict?: LeaseConflict }
 type WO = { swarmId: S; holder?: S; worker?: S; repoRoot: S; now?: N }
 
-const SEN = "\0scoped", G_RE = /[*?[]/, SW = "swarm_id", NP = "norm_path", L = "FROM leases", W = `WHERE ${SW}=?`, NQ = `${NP}!=?`
+const SEN = "\x01scoped", G_RE = /[*?[]/, SW = "swarm_id", NP = "norm_path", L = "FROM leases", W = `WHERE ${SW}=?`, NQ = `${NP}!=?`
 const LV = (a: S) => `EXISTS (SELECT 1 FROM workers w WHERE w.${SW}=${a}.${SW} AND w.name=${a}.holder AND w.state IN ('queued','working','waiting','paused'))`
 const P_Q = `DELETE ${L} ${W} AND ${NQ} AND expires_at<=? AND NOT (workspace='worktree' AND mode='write') AND NOT ${LV("leases")}`
 const A_Q = `SELECT * ${L} l ${W} AND (l.${NP}=? OR l.expires_at>? OR (l.workspace='worktree' AND l.mode='write') OR ${LV("l")})`

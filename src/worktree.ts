@@ -117,7 +117,7 @@ const lnkP = async (rr: S, dd: S, wp: S, ps?: readonly S[]) => {
     if (!rel || badM(rel) || sn.has(rel)) continue
     sn.add(rel); const src = pJ(rr, rel), dst = pJ(wp, rel); if (!inR(src, rr) || !inR(dst, wp) || ex(dst)) continue
     try { const st = lS(ns(src)); if (!st.isDirectory() || st.isSymbolicLink()) continue } catch { continue }
-    const spec = WIN ? `:(icase)${rel}` : rel
+    const spec = cIf(rr) ? `:(icase)${rel}` : rel
     if (!(await ok(["check-ignore", "-q", "--", rel])) || await ok(["ls-files", "--error-unmatch", "--", spec])) continue
     const dp = pD(dst); if (!inR(dp, wp) && pR(dp) !== pR(wp)) continue
     mk(dp); try { fs.symlinkSync(src, dst, WIN ? "junction" : "dir") } catch {}

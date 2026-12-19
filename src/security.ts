@@ -44,13 +44,15 @@ const hardenWinDir = (d: S): B => {
   const P = path, a = P.resolve(uw(d)), k = a.toLowerCase()
   for (let c = k; ;) { if (aclM.has(c)) return true; const p = P.dirname(c); if (p === c) break; c = p }
   if (!fs.existsSync(a)) return false
-  if (wSid === undefined) try { const m = /\b(S-1-\d+(?:-\d+)+)\b/.exec(execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true, timeout: 3e3 })); wSid = m ? `*${m[1]}` : null } catch { wSid = null }
+  if (wSid === undefined) try {
+    const m = /\b(S-1-\d+(?:-\d+)+)\b/.exec(execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"], timeout: 3e3 })); wSid = m ? `*${m[1]}` : null
+  } catch { wSid = null }
   try {
     const gs = ["*S-1-5-18", "*S-1-5-32-544", "*S-1-3-4", ...(wSid ? [wSid] : [])].flatMap((s) => ["/grant:r", `${s}:(OI)(CI)F`])
     execFileSync("icacls", [a, "/inheritance:r", ...gs], { windowsHide: true, stdio: "ignore", timeout: 5e3 }); ev(aclM); aclM.add(k); return true
   } catch { return false }
 }
-const badP = (r: S, b: S) => { if (iU(r) || iU(b)) return true; const u = uw(r); return u.includes(":") && !/^[A-Za-z]:[\\/][^:]*$/.test(u) }
+const badP = (r: S, b: S) => { if (iU(r) || iU(b) || (pl() !== "win32" && (VB.test(r) || /^[A-Za-z]:[\\/]/.test(r)))) return true; const u = uw(r); return u.includes(":") && !/^[A-Za-z]:[\\/][^:]*$/.test(u) }
 const rpN = (tgt: S) => {
   const P = path, F = fs, rp = F.realpathSync.native ?? F.realpathSync, t: S[] = [], w = pl() === "win32", m = pl() === "darwin"
   for (let c = P.resolve(tgt); ;) try {

@@ -174,7 +174,8 @@ test('plugin lifecycle: /swarm start, dry_run, sharding prefix, max_concurrent=3
     assert.equal('parentID' in host.calls.create[1], false, 'Linked-Sibling workers must omit parentID');
     assert.deepEqual(host.calls.create[0].metadata?.ultraswarm, { swarmId: w1.swarmId, coordinatorSessionId: 'coord-1', worker: 'w-1', role: 'worker' });
     assert.deepEqual(host.calls.create[1].metadata?.ultraswarm, { swarmId: w2.swarmId, coordinatorSessionId: 'coord-1', worker: 'w-2', role: 'worker' });
-    assert.equal(path.resolve(host.calls.create[0].location?.directory || ''), path.resolve(repoDir), 'session.create must pass v2 location.directory (#91 #1)');
+    const realRepoDir = (fs.realpathSync.native ?? fs.realpathSync)(repoDir);
+    assert.equal(path.resolve(host.calls.create[0].location?.directory || ''), path.resolve(realRepoDir), 'session.create must pass v2 location.directory (#91 #1)');
     const init1 = host.calls.synthetic.find((c) => c.sessionID === w1.sessionId);
     const init2 = host.calls.synthetic.find((c) => c.sessionID === w2.sessionId);
     assert.ok(init1.text.startsWith(sharedBrief) && init1.text.includes('part-1'));
