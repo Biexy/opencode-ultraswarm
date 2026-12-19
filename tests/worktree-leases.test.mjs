@@ -239,13 +239,13 @@ test('worktree v0.2.0: inspectWorktree, empty-diff-vs-HEAD & ff no-op, dirty-ski
     assert.equal(ffNoop.ok, true);
     assert.equal(ffNoop.merged, false);
 
-    // Clean orphan sweep removes stopped clean dirs with deleteBranch: false
+    // Strict v0.5.0 sweepOrphanWorktrees skips squash-merged branches whose branch ref is aheadCount=1 relative to HEAD (prevents unmerged commit loss)
     const sweptClean = await sweepOrphanWorktrees(dataDir, () => true);
-    assert.equal(sweptClean.length, 2);
-    assert.equal(fs.existsSync(wt.directory), false);
+    assert.equal(sweptClean.length, 1, 'only 0-ahead ff-merged worktree may be auto-swept');
+    assert.equal(fs.existsSync(wt.directory), true, 'aheadCount=1 squash-merged worktree must be preserved by strict sO()');
     assert.equal(fs.existsSync(wtFf.directory), false);
-    assert.ok(gitSync(repo.dir, ['branch', '--list', wt.branch]).includes(wt.branch), 'sweepOrphanWorktrees must keep branch (deleteBranch: false)');
-    gitSync(repo.dir, ['branch', '-D', wt.branch]);
+    assert.ok(gitSync(repo.dir, ['branch', '--list', wtFf.branch]).includes(wtFf.branch), 'sweepOrphanWorktrees must keep branch (deleteBranch: false)');
+    await removeWorktree({ repoRoot: repo.dir, dataDir, worktreePath: wt.directory, branch: wt.branch, deleteBranch: true });
     gitSync(repo.dir, ['branch', '-D', wtFf.branch]);
 
     // 2. autocrlf cached scope probe: non-local true -> -c core.autocrlf=false (LF); local true -> respected (CRLF on win32)

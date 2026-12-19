@@ -6,68 +6,67 @@ import { SWARM_RPC, type RpcChanged, type RpcSnapshot, type RpcToast, type RpcWo
 
 type P = Record<string, unknown>
 type SM = Map<string, RpcSnapshot | null>
-const CAP = 128, F_CAP = 128, W = 37, PING_MS = 240_000, BG = "backgroundColor", BILL = "billing_exhausted", PS = "paused", WT = "worktree"
-const FIX: P = { flexShrink: 0 }, BOLD: P = { ...FIX, attributes: 1 }, H: P = { flexDirection: "row", ...FIX }
-const SHR: P = { flexShrink: 1, minWidth: 0, truncate: true }, FLEX: P = { flexGrow: 1, ...SHR }
-const ROW: P = { flexDirection: "row", gap: 1, minWidth: 0 }, COL: P = { flexDirection: "column", minWidth: 0, paddingBottom: 1 }
+const CAP = 128, W = 37, PM = 24e4, BG = "backgroundColor", BL = "billing_exhausted", PS = "paused", WT = "worktree"
+const FX: P = { flexShrink: 0 }, BD: P = { ...FX, attributes: 1 }, H: P = { flexDirection: "row", ...FX }
+const SR: P = { flexShrink: 1, minWidth: 0, truncate: true }, FL: P = { flexGrow: 1, ...SR }
+const RW: P = { flexDirection: "row", gap: 1, minWidth: 0 }, CL: P = { flexDirection: "column", minWidth: 0, paddingBottom: 1 }
 const P0: P = { paddingLeft: 0 }, P1: P = { paddingLeft: 1 }, P2: P = { paddingLeft: 2 }
-const PTAG: Record<string, string> = {
-  [BILL]: "bill", rate_limited: "rl", network_offline: "net", restarted: "rst",
-  budget: "bud", max_turns: "turn", interrupted: "int", halted: "halt",
-  stalled: "stl", coordinator_failed: "err",
+const PT: Record<string, string> = {
+  [BL]: "bill", rate_limited: "rl", network_offline: "net", restarted: "rst",
+  budget: "bud", max_turns: "turn", interrupted: "int", halted: "halt", stalled: "stl", coordinator_failed: "err",
 }
-const GL: Record<string, string> = { working: "●", waiting: "○", [PS]: "◐" }
+const GL: Record<string, string> = { working: "●", waiting: "○", [PS]: "◐", queued: "◌" }
 const WD = [[4352, 4447], [9001, 9002], [11904, 12350], [12352, 42191], [44032, 55203], [63744, 64255], [65040, 65135], [65281, 65376], [65504, 65510], [126976, 262141]]
-const isErr = (r?: string | null) => r === BILL || r === "halted" || r === "coordinator_failed"
-const isMg = (w: RpcWorker) => w.workspace === WT && Boolean(w.mergedAt)
-const isSet = (w: RpcWorker) => w.state === "stopped" || w.state === "killed" || (w.state === "waiting" && isMg(w))
+const iE = (r?: string | null) => r === BL || r === "halted" || r === "coordinator_failed"
+const iM = (w: RpcWorker) => w.workspace === WT && !!w.mergedAt
+const iS = (w: RpcWorker) => w.state === "stopped" || w.state === "killed" || (w.state === "waiting" && iM(w))
 const cw = (c: number) =>
   c < 32 || (c > 126 && c < 160) || (c >= 768 && c <= 879) || (c >= 65024 && c <= 65039) || (c >= 8203 && c <= 8205) || c === 65279 ? 0
   : c >= 4352 && WD.some(([a, b]) => c >= a && c <= b) ? 2 : 1
-const swid = (s: string) => { let w = 0; for (const c of s) w += cw(c.codePointAt(0)!); return w }
-const clipw = (s: string, n: number) => {
+const sw = (s: string) => { let w = 0; for (const c of s) w += cw(c.codePointAt(0)!); return w }
+const clp = (s: string, n: number) => {
   if (n < 1) return ""
-  if (swid(s) <= n) return s
+  if (sw(s) <= n) return s
   if (n === 1) return "…"
   let o = "", w = 0
   for (const c of s) { const k = cw(c.codePointAt(0)!); if (w + k > n - 1) break; o += c; w += k }
   return `${o}…`
 }
-const fmtBar = (list: string[], n: number) => {
-  const cs = list.map((x) => x.replace(/^@/, "")).filter(Boolean)
+const fB = (ls: string[], n: number) => {
+  const cs = ls.map((x) => x.replace(/^@/, "")).filter(Boolean)
   if (!cs.length) return ""
   const all = cs.join(", ")
-  if (swid(all) <= n) return all
-  const out: string[] = []
+  if (sw(all) <= n) return all
+  const o: string[] = []
   let u = 0
   for (let i = 0; i < cs.length; i++) {
-    const suf = i < cs.length - 1 ? ` +${cs.length - i - 1}` : "", sep = out.length ? 2 : 0, av = n - u - sep - suf.length
-    const it = clipw(cs[i], cs.length > 2 ? Math.min(12, av) : av), iw = swid(it)
-    if (av < 3 || u + sep + iw + suf.length > n) break
-    out.push(it); u += sep + iw
+    const sf = i < cs.length - 1 ? ` +${cs.length - i - 1}` : "", sp = o.length ? 2 : 0, av = n - u - sp - sf.length
+    const it = clp(cs[i], cs.length > 2 ? Math.min(12, av) : av), iw = sw(it)
+    if (av < 3 || u + sp + iw + sf.length > n) break
+    o.push(it); u += sp + iw
   }
-  const rem = cs.length - out.length
-  if (out.length) return rem ? `${out.join(", ")} +${rem}` : out.join(", ")
-  const suf = rem > 1 ? ` +${rem - 1}` : ""
-  return `${clipw(cs[0], Math.max(1, n - suf.length))}${suf}`
+  const r = cs.length - o.length, sf = r > (o.length ? 0 : 1) ? ` +${o.length ? r : r - 1}` : ""
+  return o.length ? `${o.join(", ")}${sf}` : `${clp(cs[0], Math.max(1, n - sf.length))}${sf}`
 }
-const rank = (w: RpcWorker) =>
-  w.state === "working" ? 0 : w.state === PS ? (w.pauseReason === BILL || w.pauseReason === "rate_limited" ? 1 : 2)
-  : w.state === "waiting" ? (w.workspace === WT ? (w.mergedAt ? 5 : 3) : 4) : w.state === "stopped" ? 6 : 7
-const fmtTok = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n > 0 ? n : 0))
-const short = (m: string | null) => (m || "default").replace(/^.*\//, "").replace(/[-:](?:free|latest|preview)$/i, "").replace("deepseek-", "ds-").replace("claude-", "cl-").replace("gemini-", "gm-")
-const isLeft = (e?: any) => e?.button === undefined || e.button === 0
-const onDown = (fn: () => void) => (e?: any) => { if (isLeft(e)) fn() }
-const safe = (f: () => unknown) => { try { Promise.resolve(f()).catch(() => {}) } catch {} }
-const inBox = (r: any, e: any) => r.screenX != null && e?.x != null && e.y != null && e.x >= r.screenX && e.x < r.screenX + r.width && e.y >= r.screenY && e.y < r.screenY + r.height
-const el = (tag: string, p: P, ...kids: unknown[]) => {
-  const n = createElement(tag)
+const rk = (w: RpcWorker) =>
+  w.state === "working" ? 0 : w.state === PS ? (w.pauseReason === BL || w.pauseReason === "rate_limited" ? 1 : 2)
+  : w.state === "waiting" ? (w.workspace === WT ? (w.mergedAt ? 6 : 3) : 4)
+  : w.state === "queued" ? 5 : w.state === "stopped" ? 7 : 8
+const fT = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n > 0 ? n : 0))
+const sh = (m: string | null) => (m || "default").replace(/^.*\//, "").replace(/[-:](?:free|latest|preview)$/i, "").replace("deepseek-", "ds-").replace("claude-", "cl-").replace("gemini-", "gm-")
+const iL = (e?: any) => e?.button === undefined || e.button === 0
+const oD = (f: () => void) => (e?: any) => { if (iL(e)) f() }
+const sz = (s: string) => (s ? s.length + 1 : 0)
+const sf = (f: () => unknown) => { try { Promise.resolve(f()).catch(() => {}) } catch {} }
+const iB = (r: any, e: any) => r.screenX != null && e?.x != null && e.y != null && e.x >= r.screenX && e.x < r.screenX + r.width && e.y >= r.screenY && e.y < r.screenY + r.height
+const el = (t: string, p: P, ...ks: unknown[]) => {
+  const n = createElement(t)
   for (const [k, v] of Object.entries(p)) if (v !== undefined) setProp(n, k, v)
-  for (const c of kids) if (c) insert(n, c)
+  for (const c of ks) if (c) insert(n, c)
   return n
 }
-const row = (p: P, ...k: unknown[]) => el("box", { ...ROW, ...p }, ...k)
-const txt = (s: string, fg?: unknown, p?: P) => el("text", { fg, wrapMode: "none", ...p }, s)
+const rw = (p: P, ...k: unknown[]) => el("box", { ...RW, ...p }, ...k)
+const tx = (s: string, fg?: unknown, p?: P) => el("text", { fg, wrapMode: "none", ...p }, s)
 
 export async function setup(ctx: any): Promise<() => Promise<void>> {
   if (!ctx?.ui?.slot || !ctx?.client?.rpc) return async () => {}
@@ -76,179 +75,183 @@ export async function setup(ctx: any): Promise<() => Promise<void>> {
   if (!rpc) return async () => {}
 
   const cli = { client: "tui" as const, clientId: `tui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` }
-  const [snaps, setSnaps] = createSignal<SM>(new Map())
-  const [uiSt, setUiSt] = createSignal({ open: true, settled: false, post: false })
-  const seen = new Set<string>(), busy = new Set<string>(), offs: Array<() => void> = []
-  let dead = false, aSid = "", gen = 0, lp = 0
-  const loc = () => { const d = ctx.location?.directory ?? ctx.client?.directory; return d ? { location: { directory: d } } : undefined }
-  const ping = (force = false) => {
+  const [sn, setSn] = createSignal<SM>(new Map())
+  const [uS, setUS] = createSignal({ open: true, settled: false, post: false })
+  const snS = new Set<string>(), bs = new Set<string>(), offs: Array<() => void> = []
+  let dead = false, aS = "", gen = 0, lp = 0
+  const lc = () => { const d = ctx.location?.directory ?? ctx.client?.directory; return d ? { location: { directory: d } } : undefined }
+  const pg = (fc = false) => {
     const t = Date.now()
-    if (dead || (!force && t - lp < PING_MS)) return
+    if (dead || (!fc && t - lp < PM)) return
     lp = t
-    try { Promise.resolve(rpc.ping?.(cli, loc())).catch(() => { lp = 0 }) } catch { lp = 0 }
+    try { Promise.resolve(rpc.ping?.(cli, lc())).catch(() => { lp = 0 }) } catch { lp = 0 }
   }
-  const evict = (c: { size: number; keys(): IterableIterator<string>; delete(k: string): boolean }, max: number, pin?: string, drop?: Set<string>) => {
-    if (c.size < max) return
-    for (const k of c.keys()) if (k !== aSid && k !== pin) { c.delete(k); drop?.delete(k); return }
-    const k = c.keys().next().value; if (k !== undefined) { c.delete(k); drop?.delete(k) }
+  const ev = (c: { size: number; keys(): IterableIterator<string>; delete(k: string): boolean }, pin?: string, dr?: Set<string>) => {
+    if (c.size < CAP) return
+    for (const k of c.keys()) if (k !== aS && k !== pin) { c.delete(k); dr?.delete(k); return }
+    const k = c.keys().next().value; if (k !== undefined) { c.delete(k); dr?.delete(k) }
   }
-  const mark = (s: string) => { if (!s) return; if (seen.has(s)) seen.delete(s); else evict(seen, F_CAP); seen.add(s) }
-  const put = (m: SM, k: string, v: RpcSnapshot | null, pin?: string) => { if (!k) return; if (m.has(k)) m.delete(k); else evict(m, CAP, pin, seen); m.set(k, v) }
-  const setSnap = (sid: string, snap: RpcSnapshot | null) => {
-    const prev = snaps().get(sid), m = new Map(snaps()), csid = snap?.swarm.coordinatorSessionId
-    if (snap) {
-      for (const w of snap.workers) if (w.sessionId) put(m, w.sessionId, snap, csid)
-      put(m, sid, snap, csid)
-      if (csid) put(m, csid, snap, csid)
+  const mk = (s: string) => { if (!s) return; if (snS.has(s)) snS.delete(s); else ev(snS); snS.add(s) }
+  const pt = (m: SM, k: string, v: RpcSnapshot | null, pin?: string) => { if (!k) return; if (m.has(k)) m.delete(k); else ev(m, pin, snS); m.set(k, v) }
+  const sSn = (sid: string, sp: RpcSnapshot | null) => {
+    const pv = sn().get(sid), m = new Map(sn()), cs = sp?.swarm.coordinatorSessionId
+    if (sp) {
+      for (const w of sp.workers) if (w.sessionId) pt(m, w.sessionId, sp, cs)
+      pt(m, sid, sp, cs); if (cs) pt(m, cs, sp, cs)
     } else {
-      put(m, sid, null)
-      if (prev?.swarm?.id) for (const [k, v] of m) if (v?.swarm?.id === prev.swarm.id) m.set(k, null)
+      pt(m, sid, null)
+      if (pv?.swarm?.id) for (const [k, v] of m) if (v?.swarm?.id === pv.swarm.id) m.set(k, null)
     }
-    if (aSid && m.has(aSid)) { const av = m.get(aSid)!; m.delete(aSid); m.set(aSid, av) }
-    setSnaps(m)
+    if (aS && m.has(aS)) { const av = m.get(aS)!; m.delete(aS); m.set(aS, av) }
+    setSn(m)
   }
-  const ensure = (sid: string) => {
-    if (dead || !sid || seen.has(sid) || busy.has(sid) || typeof rpc.snapshot !== "function") return
-    const g = gen
-    busy.add(sid)
-    Promise.resolve(rpc.snapshot({ sessionID: sid, ...cli }, loc()))
-      .then((s) => { if (dead || g !== gen) return; mark(sid); setSnap(sid, (s ?? null) as RpcSnapshot | null) })
-      .catch(() => {}).finally(() => { if (g === gen) busy.delete(sid) })
+  const en = (sid: string) => {
+    if (dead || !sid || snS.has(sid) || bs.has(sid) || typeof rpc.snapshot !== "function") return
+    const g = gen; bs.add(sid)
+    Promise.resolve(rpc.snapshot({ sessionID: sid, ...cli }, lc()))
+      .then((s) => { if (dead || g !== gen) return; mk(sid); sSn(sid, (s ?? null) as RpcSnapshot | null) })
+      .catch(() => {}).finally(() => { if (g === gen) bs.delete(sid) })
   }
-  const resync = () => { gen++; seen.clear(); busy.clear(); ping(true); if (aSid) ensure(aSid) }
-  const nav = (sessionID: string) => (e?: any) => {
-    if (isLeft(e) && !ctx.renderer?.getSelection?.()?.getSelectedText?.()) ctx.ui?.router?.navigate?.({ type: "session", sessionID })
+  const rs = () => { gen++; snS.clear(); bs.clear(); pg(true); if (aS) en(aS) }
+  const nv = (id: string) => (e?: any) => {
+    if (iL(e) && !ctx.renderer?.getSelection?.()?.getSelectedText?.()) ctx.ui?.router?.navigate?.({ type: "session", sessionID: id })
   }
-  const bind = (src: any, ev: string, fn: (raw?: any) => void) => {
-    try { const o = src?.on?.(ev, (r: any) => { if (!dead) fn(r) }); if (typeof o === "function") offs.push(o) } catch {}
+  const bd = (src: any, e: string, fn: (raw?: any) => void) => {
+    try { const o = src?.on?.(e, (r: any) => { if (!dead) fn(r) }); if (typeof o === "function") offs.push(o) } catch {}
   }
-  ping(true)
-  const ka = globalThis.setInterval?.(() => ping(), PING_MS)
+  pg(true)
+  const ka = globalThis.setInterval?.(() => pg(), PM)
   ;(ka as { unref?: () => void } | undefined)?.unref?.()
-  bind(rpc.events, "toast", (raw) => {
+  bd(rpc.events, "toast", (raw) => {
     const t = (raw?.data ?? raw) as RpcToast | undefined, m = t?.message
     if (m) {
-      ctx.ui?.toast?.show?.({ title: t.title ?? "Swarm", message: m, variant: t.variant ?? "info", duration: 4000, ...(t.sessionID ? { sessionID: t.sessionID } : {}) })
-      ping(true)
+      ctx.ui?.toast?.show?.({ title: t.title ?? "Swarm", message: m, variant: t.variant ?? "info", duration: 4e3, ...(t.sessionID ? { sessionID: t.sessionID } : {}) })
+      pg(true)
     }
   })
-  bind(rpc.events, "changed", (raw) => {
+  bd(rpc.events, "changed", (raw) => {
     const c = (raw?.data ?? raw) as RpcChanged | undefined
-    ping()
-    if (c?.sessionID === "*") resync()
-    else if (c?.sessionID) { mark(c.sessionID); setSnap(c.sessionID, c.snapshot ?? null) }
+    pg()
+    if (c?.sessionID === "*") rs()
+    else if (c?.sessionID) { mk(c.sessionID); sSn(c.sessionID, c.snapshot ?? null) }
   })
-  bind(ctx.data, "server.connected", resync)
-  bind(ctx.data, "global.disposed", () => seen.clear())
+  bd(ctx.data, "server.connected", rs)
+  bd(ctx.data, "global.disposed", () => snS.clear())
 
-  const offSlot = ctx.ui.slot({
+  const off = ctx.ui.slot({
     append: "sidebar.content",
     render: (props: { sessionID?: string | (() => string | undefined) }) => {
       let st: any = null
       try { const s = ctx.storage?.store?.("view", { initial: { open: true, settled: false } }); if (s?.[0] && typeof s[1] === "function") st = s } catch {}
-      const getF = (k: "open" | "settled" | "post") => (k !== "post" && st ? (k === "open" ? st[0].open !== false : Boolean(st[0].settled)) : uiSt()[k])
-      const togF = (k: "open" | "settled" | "post") => () => {
-        if (k !== "post" && st) safe(() => st[1]((m: any) => { m[k] = !(k === "open" ? m.open ?? true : Boolean(m.settled)) }))
-        else setUiSt((v) => ({ ...v, [k]: !v[k] }))
-      }
-      const root = el("box", { flexDirection: "column" })
-      insert(root, () => {
+      const gF = (k: "open" | "settled" | "post") => (k !== "post" && st ? (k === "open" ? st[0].open !== false : !!st[0][k]) : uS()[k])
+      const tF = (k: "open" | "settled" | "post") => oD(() => {
+        if (k !== "post" && st) sf(() => st[1]((m: any) => { m[k] = !gF(k) }))
+        else setUS((v) => ({ ...v, [k]: !v[k] }))
+      })
+      const rt = el("box", { flexDirection: "column" })
+      insert(rt, () => {
         const sid = typeof props?.sessionID === "function" ? props.sessionID() : props?.sessionID
-        aSid = sid ?? ""
-        if (!sid) { setProp(root, "visible", false); return null }
-        ensure(sid)
-        const snap = snaps().get(sid), sw = snap?.swarm, unm = snap?.unmerged ?? 0
-        const isPost = Boolean(snap && sw?.status === "stopped" && (snap.postStop || unm > 0))
-        if (!snap || !sw || (sw.status !== "active" && sw.status !== "paused" && !isPost)) { setProp(root, "visible", false); return null }
-        setProp(root, "visible", true)
-        const th = ctx.theme, tx = th?.text, fb = tx?.feedback, bg = th?.background, df = th?.diff, sx = th?.syntax, ws = snap.workers
-        const isL = ctx.themeMode === "light", sOk = fb?.success?.base, cI = isL ? "#1D5FD6" : fb?.info?.base, lt = (a: unknown, b: unknown) => (isL ? a ?? b : b)
-        const cOk = isL ? (df?.text?.added ?? (sOk ? th?.decrease?.(sOk, 3) : sOk) ?? sOk) : sOk
-        const cP = lt(sx?.function ?? "#1D5FD6", tx?.action?.primary?.selected ?? cI), cE = lt(df?.text?.removed, fb?.error?.base)
-        const cW = isL ? "#945800" : fb?.warning?.base, cM = lt(df?.lineNumber?.text, tx?.muted), hovBg = lt(bg?.raised?.max, bg?.raised?.high), selBg = bg?.selection ?? hovBg
-        const hover = (r: any, base?: unknown) => {
-          setProp(r, "onMouseOver", () => { if (hovBg !== undefined) setProp(r, BG, hovBg) })
-          setProp(r, "onMouseOut", (e?: any) => { if (!inBox(r, e)) setProp(r, BG, base) })
+        aS = sid ?? ""
+        if (!sid) { setProp(rt, "visible", false); return null }
+        en(sid)
+        const sp = sn().get(sid), s0 = sp?.swarm, um = sp?.unmerged ?? 0
+        const ip = !!(sp && s0?.status === "stopped" && (sp.postStop || um > 0))
+        if (!sp || !s0 || (s0.status !== "active" && s0.status !== "paused" && !ip)) { setProp(rt, "visible", false); return null }
+        setProp(rt, "visible", true)
+        const th = ctx.theme, t0 = th?.text, fb = t0?.feedback, bg = th?.background, df = th?.diff, sx = th?.syntax, ws = sp.workers
+        const L = ctx.themeMode === "light", sOk = fb?.success?.base, cI = L ? "#1D5FD6" : fb?.info?.base, lt = (a: unknown, b: unknown) => (L ? a ?? b : b)
+        const cOk = L ? (df?.text?.added ?? (sOk ? th?.decrease?.(sOk, 3) : sOk) ?? sOk) : sOk
+        const cP = lt(sx?.function ?? "#1D5FD6", t0?.action?.primary?.selected ?? cI), cE = lt(df?.text?.removed, fb?.error?.base)
+        const cW = L ? "#945800" : fb?.warning?.base, cM = lt(df?.lineNumber?.text, t0?.muted), hv = lt(bg?.raised?.max, bg?.raised?.high), sl = bg?.selection ?? hv
+        const ho = (r: any, b?: unknown) => {
+          setProp(r, "onMouseOver", () => { if (hv !== undefined) setProp(r, BG, hv) })
+          setProp(r, "onMouseOut", (e?: any) => { if (!iB(r, e)) setProp(r, BG, b) })
           return r
         }
-        const open = getF(isPost ? "post" : "open"), act = sw.status === "active"
-        let hdr: unknown
-        if (isPost) {
-          const mgAll = ws.filter(isMg).length, pCnt = `#${snap.head} · ${mgAll ? `${mgAll}wt✓` : `${ws.length}w`}`
-          hdr = row(
-            { onMouseDown: onDown(togF("post")) },
-            txt("✓", unm ? cW : cOk, FIX), txt("Swarm", tx?.base, BOLD),
-            txt(clipw(unm ? `done · ${unm}u` : "done", Math.max(1, W - 9 - pCnt.length)), unm ? cW : cM, FLEX), txt(pCnt, cM, FIX),
+        const op = gF(ip ? "post" : "open"), ac = s0.status === "active"
+        const pT = sp.planTotal ?? 0, pD = sp.planDone ?? 0, pS = pT > 0 ? `${pD}/${pT}✓` : "", pN = pS && tx(pS, pD >= pT ? cOk : cM, FX)
+        let hd: unknown, wk = 0, pn = 0, qW = 0, mA = 0, pE = iE(s0.pauseReason)
+        for (const w of ws) {
+          if (w.state === "working") wk++
+          else if (w.state === PS) { pn++; if (iE(w.pauseReason)) pE = true }
+          else if (w.state === "queued") qW++
+          if (iM(w)) mA++
+        }
+        if (ip) {
+          const pC = `#${sp.head} · ${mA ? `${mA}wt✓` : `${ws.length}w`}`
+          hd = rw(
+            { onMouseDown: tF("post") }, tx("✓", um ? cW : cOk, FX), tx("Swarm", t0?.base, BD),
+            tx(clp(um ? `done · ${um}u` : "done", Math.max(1, W - 9 - pC.length - sz(pS))), um ? cW : cM, FL), pN, tx(pC, cM, FX),
           )
         } else {
-          const sp = sw.status === PS && sw.pauseReason ? PTAG[sw.pauseReason] ?? "" : ""
-          let wk = 0, pn = 0, pErr = isErr(sw.pauseReason)
-          for (const w of ws) { if (w.state === "working") wk++; else if (w.state === PS) { pn++; if (isErr(w.pauseReason)) pErr = true } }
-          const pTag = pn ? `!${pn}` : "", uS = unm ? `${unm}u` : "", both = pTag && uS
-          const sLen = open ? 0 : pTag.length + uS.length + (both ? 3 : 0), cnt = `#${snap.head} · ${wk}/${ws.length}`
-          const gH = sw.status === PS ? "◐" : "●", stF = `${gH} ${sw.status}${sp ? ` ${sp}` : ""}`, stAv = W - (sLen ? 10 + sLen : 9) - cnt.length
-          const stTxt = swid(stF) <= stAv ? stF : clipw(sLen ? `${gH} ${sw.status}` : stF, Math.max(1, stAv))
-          const sumBox = sLen > 0 && el("box", { flexDirection: "row", ...FLEX, ...(swid(stTxt) < stAv ? P1 : {}) }, pTag && txt(pTag, pErr ? cE : cW, FIX), both && txt(" · ", cM, FIX), uS && txt(uS, cW, FIX))
-          hdr = row(
-            { onMouseDown: onDown(togF("open")) },
-            txt(open ? "▾" : "▸", tx?.base, FIX), txt("Swarm", tx?.base, BOLD),
-            txt(stTxt, act ? cOk : isErr(sw.pauseReason) ? cE : cW, sumBox ? SHR : FLEX), sumBox, txt(cnt, cM, FIX),
+          const sg = s0.status === PS && s0.pauseReason ? PT[s0.pauseReason] ?? "" : ""
+          const pG = pn ? `!${pn}` : "", uS0 = um ? `${um}u` : "", bt = pG && uS0
+          const sL = op ? 0 : pG.length + uS0.length + (bt ? 3 : 0), ct = `#${sp.head} · ${wk}/${ws.length}`
+          const gH = s0.status === PS ? "◐" : "●", sF = `${gH} ${s0.status}${sg ? ` ${sg}` : ""}`, sA = W - (sL ? 10 + sL : 9) - ct.length - sz(pS)
+          const sX = sw(sF) <= sA ? sF : clp(sL ? `${gH} ${s0.status}` : sF, Math.max(1, sA))
+          const sB = sL > 0 && el("box", { flexDirection: "row", ...FL, ...(sw(sX) < sA ? P1 : {}) }, pG && tx(pG, pE ? cE : cW, FX), bt && tx(" · ", cM, FX), uS0 && tx(uS0, cW, FX))
+          hd = rw(
+            { onMouseDown: tF("open") }, tx(op ? "▾" : "▸", t0?.base, FX), tx("Swarm", t0?.base, BD),
+            tx(sX, ac ? cOk : iE(s0.pauseReason) ? cE : cW, sB ? SR : FL), sB, pN, tx(ct, cM, FX),
           )
         }
-        if (!open) return el("box", COL, hdr)
-        const csid = sw.coordinatorSessionId, ttl = sw.title?.trim()
-        const sub = !!csid && sid !== csid && hover(row({ ...P2, onMouseUp: nav(csid) }, txt("← coord", cP, FIX), ttl && txt("·", cM, FIX), ttl && txt(clipw(ttl, W - 12), cM, FLEX)))
-        const refTs = snap.clockPaused || !act ? (sw.pausedAt ?? sw.endedAt ?? snap.endedAt ?? Date.now()) : Date.now()
-        const mins = Math.max(0, Math.round((refTs - sw.createdAt) / 6e4))
-        const pct = Math.max(0, snap.budgetPct ?? 0, sw.maxMinutes > 0 ? (mins / sw.maxMinutes) * 100 : 0, sw.maxTokens > 0 ? (sw.tokensUsed / sw.maxTokens) * 100 : 0)
-        const fill = pct <= 0 ? 0 : Math.min(4, Math.ceil(Math.min(100, pct) / 25))
-        const uT = unm ? `· ${unm}u` : "", bT = snap.barriers ? `· ${snap.barriers}b` : ""
-        const budAv = W - 7 - (uT ? uT.length + 1 : 0) - (bT ? bT.length + 1 : 0)
-        const bud = row(
-          P2, el("box", H, fill && txt("━".repeat(fill), pct >= 100 ? cE : pct >= 80 ? cW : cI), fill < 4 && txt("─".repeat(4 - fill), cM)),
-          txt(clipw(`${mins}/${sw.maxMinutes}m · ${fmtTok(sw.tokensUsed)}`, Math.max(1, budAv)), cM, SHR), uT && txt(uT, cW, FIX), bT && txt(bT, cI, FIX),
+        if (!op) return el("box", CL, hd)
+        const cs = s0.coordinatorSessionId, tt = s0.title?.trim()
+        const sb = !!cs && sid !== cs && ho(rw({ ...P2, onMouseUp: nv(cs) }, tx("← coord", cP, FX), tt && tx("·", cM, FX), tt && tx(clp(tt, W - 12), cM, FL)))
+        const rT = sp.clockPaused || !ac ? (s0.pausedAt ?? s0.endedAt ?? sp.endedAt ?? Date.now()) : Date.now()
+        const mn = Math.max(0, Math.round((rT - s0.createdAt) / 6e4))
+        const pc = Math.max(0, sp.budgetPct ?? 0, s0.maxMinutes > 0 ? (mn / s0.maxMinutes) * 100 : 0, s0.maxTokens > 0 ? (s0.tokensUsed / s0.maxTokens) * 100 : 0)
+        const fl = pc <= 0 ? 0 : Math.min(4, Math.ceil(Math.min(100, pc) / 25))
+        const qN = sp.queuedCount ?? qW, uT = um ? `· ${um}u` : "", bT = sp.barriers ? `· ${sp.barriers}b` : ""
+        const bA = W - 7 - sz(uT) - sz(bT), qL = qN ? `${qN}q` : ""
+        const qT = qL ? (bA - qL.length - 3 >= 14 ? `· ${qL}` : bA - qL.length - 1 >= 14 ? qL : "") : ""
+        const bu = rw(
+          P2, el("box", H, fl && tx("━".repeat(fl), pc >= 100 ? cE : pc >= 80 ? cW : cI), fl < 4 && tx("─".repeat(4 - fl), cM)),
+          tx(clp(`${mn}/${s0.maxMinutes}m · ${fT(s0.tokensUsed)}`, Math.max(1, bA - sz(qT))), cM, SR), uT && tx(uT, cW, FX), bT && tx(bT, cI, FX), qT && tx(qT, cM, FX),
         )
-        const barTxt = snap.barrierTargets?.length ? fmtBar(snap.barrierTargets, W - 8) : ""
-        const bar = barTxt ? row(P2, txt("wait:", cM, FIX), txt(barTxt, cI, FLEX)) : 0
-        const sorted = [...ws].sort((a, b) => rank(a) - rank(b)), liveWs: RpcWorker[] = [], setWs: RpcWorker[] = []
-        for (const w of sorted) (isSet(w) && !(w.sessionId && sid === w.sessionId) ? setWs : liveWs).push(w)
-        const canFold = sorted.length > 6 && setWs.length >= 2, showS = getF("settled")
-        const rows = (canFold && !showS ? liveWs : sorted).map((w) => {
-          const s = w.state, cur = Boolean(w.sessionId && sid === w.sessionId), deadW = s === "killed" || s === "stopped", mg = isMg(w)
-          const pE = isErr(w.pauseReason), gc = s === "working" ? cOk : s === PS ? (pE ? cE : cW) : cM
-          const wp = s === PS && w.pauseReason ? PTAG[w.pauseReason] ?? "" : ""
-          const tStr = `${String((w.turns ?? w.turnsUsed ?? 0) + (s === "working" ? 1 : 0)).padStart(2)}t`, tail = mg ? "wt✓" : w.workspace === WT ? "wt " : "  ·"
-          const mLen = (wp ? wp.length + 1 : 0) + tStr.length + 4
-          const nm = clipw((w.name || "?").replace(/^@/, ""), Math.max(4, W - 5 - mLen)), modAv = W - 6 - swid(nm) - mLen
-          const rail = el("box", H, wp && txt(wp, pE ? cE : cW), wp && txt(" ", cM), txt(`${tStr} `, cM), txt(tail, mg ? cOk : cM))
-          const r = row(
-            { ...(cur ? P0 : P2), [BG]: cur ? selBg : undefined, ...(w.sessionId ? { onMouseUp: nav(w.sessionId) } : {}) },
-            cur && txt("▸", cP, FIX), txt(GL[s] ?? "×", gc, FIX),
-            txt(nm, cur ? cP : deadW ? cM : tx?.base, { ...(modAv >= 5 ? FIX : FLEX), ...(cur ? { attributes: 1 } : {}) }),
-            modAv >= 5 && txt(clipw(short(w.model), modAv), cM, FLEX), rail,
-          )
-          return cur ? r : hover(r)
-        })
-        let foldRow: unknown = 0
-        if (canFold) {
-          const mgN = setWs.filter(isMg).length, endN = setWs.length - mgN
-          const det = mgN && endN ? ` (${mgN} wt✓ · ${endN} end)` : mgN ? ` (${mgN} wt✓)` : ""
-          foldRow = hover(row({ ...P2, onMouseDown: onDown(togF("settled")) }, txt(clipw(`${showS ? "▾" : "▸"} +${setWs.length} settled${showS ? "" : det}`, W - 2), cM, FLEX)))
+        const bx = sp.barrierTargets?.length ? fB(sp.barrierTargets, W - 8) : ""
+        const br = bx ? rw(P2, tx("wait:", cM, FX), tx(bx, cI, FL)) : 0
+        const so = [...ws].sort((a, b) => rk(a) - rk(b)), lW: RpcWorker[] = [], sW: RpcWorker[] = []
+        let mN = 0
+        for (const w of so) {
+          if (iS(w) && !(w.sessionId && sid === w.sessionId)) { sW.push(w); if (iM(w)) mN++ }
+          else lW.push(w)
         }
-        return el("box", COL, hdr, sub, bud, bar, ...rows, foldRow)
+        const cF = so.length > 6 && sW.length >= 2, shS = gF("settled")
+        const rs0 = (cF && !shS ? lW : so).map((w) => {
+          const s = w.state, cr = !!(w.sessionId && sid === w.sessionId), dw = s === "killed" || s === "stopped", mg = iM(w)
+          const pe = iE(w.pauseReason), gc = s === "working" ? cOk : s === PS ? (pe ? cE : cW) : cM
+          const wp = s === PS && w.pauseReason ? PT[w.pauseReason] ?? "" : ""
+          const tS = `${String((w.turns ?? w.turnsUsed ?? 0) + (s === "working" ? 1 : 0)).padStart(2)}t`, tl = mg ? "wt✓" : w.workspace === WT ? "wt " : "  ·"
+          const mL = sz(wp) + tS.length + 4, nm = clp((w.name || "?").replace(/^@/, ""), Math.max(4, W - 5 - mL)), mA0 = W - 6 - sw(nm) - mL
+          const rl = el("box", H, wp && tx(wp, pe ? cE : cW), wp && tx(" ", cM), tx(`${tS} `, cM), tx(tl, mg ? cOk : cM))
+          const r = rw(
+            { ...(cr ? P0 : P2), [BG]: cr ? sl : undefined, ...(w.sessionId ? { onMouseUp: nv(w.sessionId) } : {}) },
+            cr && tx("▸", cP, FX), tx(GL[s] ?? "×", gc, FX),
+            tx(nm, cr ? cP : dw ? cM : t0?.base, { ...(mA0 >= 5 ? FX : FL), ...(cr ? { attributes: 1 } : {}) }),
+            mA0 >= 5 && tx(clp(sh(w.model), mA0), cM, FL), rl,
+          )
+          return cr ? r : ho(r)
+        })
+        let fd: unknown = 0
+        if (cF) {
+          const eN = sW.length - mN, dt = mN && eN ? ` (${mN} wt✓ · ${eN} end)` : mN ? ` (${mN} wt✓)` : ""
+          fd = ho(rw({ ...P2, onMouseDown: tF("settled") }, tx(clp(`${shS ? "▾" : "▸"} +${sW.length} settled${shS ? "" : dt}`, W - 2), cM, FL)))
+        }
+        return el("box", CL, hd, sb, bu, br, ...rs0, fd)
       })
-      return root
+      return rt
     },
   })
-  if (typeof offSlot === "function") offs.push(offSlot)
+  if (typeof off === "function") offs.push(off)
 
   return async () => {
     if (dead) return
     dead = true
     if (ka != null) globalThis.clearInterval?.(ka)
-    safe(() => rpc.bye?.(cli, loc()))
+    sf(() => rpc.bye?.(cli, lc()))
     for (const o of offs.splice(0)) try { o() } catch {}
-    seen.clear(); busy.clear()
+    snS.clear(); bs.clear()
   }
 }
 

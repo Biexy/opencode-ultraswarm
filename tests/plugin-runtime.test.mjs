@@ -118,6 +118,7 @@ test('plugin lifecycle: /swarm start, dry_run, sharding prefix, max_concurrent=3
   try {
     const pluginOpts = {
       data_dir: dataDir,
+      max_concurrent: 3,
       tiers: { fast: 'opencode-go/deepseek-v4.1-flash', missing: 'opencode-go/nope' },
       fallback_models: ['opencode-go/deepseek-v4.1-pro'],
       budget: { max_minutes: 10, max_tokens: 100_000 },
@@ -191,9 +192,9 @@ test('plugin lifecycle: /swarm start, dry_run, sharding prefix, max_concurrent=3
     const add3 = parseCompactToolResult(await host.invokeTool('swarm', { action: 'add', name: 'ed', brief: 'edit a', leases: ['src/a.txt'], read_leases: ['src/b.txt'] }, { sessionID: 'coord-1' }), 'add3');
     assert.equal(add3.ok, true);
     const ed = add3.workers[0];
-    const add4 = parseCompactToolResult(await host.invokeTool('swarm', { action: 'add', name: 'extra', brief: 'too many' }, { sessionID: 'coord-1' }), 'add4');
-    assert.equal(add4.ok, false);
-    assert.match(add4.reason || add4.error || '', /max_concurrent/);
+    const add4 = parseCompactToolResult(await host.invokeTool('swarm', { action: 'add', name: 'extra', brief: 'queued beyond max_concurrent' }, { sessionID: 'coord-1' }), 'add4');
+    assert.equal(add4.ok, true, 'v0.5.0 admits overflow workers as state=queued');
+    assert.equal(add4.workers[0].state, 'queued');
 
     // Worker cannot invoke coordinator-only `swarm` tool or spoof `sender` or start nested `/swarm`
     const wSwarm = await host.invokeTool('swarm', { action: 'status' }, { sessionID: w1.sessionId });
@@ -340,7 +341,7 @@ test('plugin lifecycle: /swarm start, dry_run, sharding prefix, max_concurrent=3
     assert.equal(getRegistry().hasWatchdog, true, 'hydrated active swarm restarts watchdog');
     const stReload = parseCompactToolResult(await host.invokeTool('swarm', { action: 'status' }, { sessionID: 'coord-1' }), 'stReload');
     assert.equal(stReload.ok, true);
-    assert.equal(stReload.workers.length, 3);
+    assert.equal(stReload.workers.length, 4);
 
     // /swarm stop interrupts coordinator & workers and preserves inherit child sessions (no session.remove)
     const intStop0 = host.calls.interrupt.length;
@@ -471,17 +472,12 @@ test('plugin runtime: worktree session.move fallback, read_only, budget 80%/100%
     assert.equal(stEnd.workers.find((w) => w.name === 'wt1').state, 'paused');
     assert.equal(stEnd.workers.find((w) => w.name === 'wt1').pauseReason, 'billing_exhausted');
 
-    // Coordinator /swarm ui start & stop (headless writes tokenized URL to ui-url.txt)
-    await host.invokeCommand('swarm', 'ui', { sessionID: 'coord-2' });
-    const uiMsg = host.calls.synthetic[host.calls.synthetic.length - 1];
-    assert.equal(uiMsg.resume, false);
-    assert.match(uiMsg.text, /http:\/\/127\.0\.0\.1:\d+\//);
-    assert.equal(uiMsg.text.includes('#token='), false, 'headless synthetic must not contain raw #token=');
-    assert.match(uiMsg.text, /ui-url\.txt/);
-    const uiUrlFile = path.join(dataDir, 'ui-url.txt');
-    assert.match(fs.readFileSync(uiUrlFile, 'utf8').trim(), /^http:\/\/127\.0\.0\.1:\d+\/#token=\S+$/);
-    await host.invokeCommand('swarm', 'ui stop', { sessionID: 'coord-2' });
-    assert.equal(fs.existsSync(uiUrlFile), false, 'ui-url.txt must be removed on /swarm ui stop');
+    // Coordinator /swarm board (replaces deleted standalone /swarm ui in native-only v0.5.0)
+    await host.invokeCommand('swarm', 'board 5', { sessionID: 'coord-2' });
+    const boardMsg = host.calls.synthetic[host.calls.synthetic.length - 1];
+    assert.equal(boardMsg.resume, false);
+    assert.match(boardMsg.text, /^Board /);
+    assert.equal(fs.existsSync(path.join(dataDir, 'ui-url.txt')), false, 'native-only v0.5.0 must never write ui-url.txt');
 
     // /swarm stop preserves unmerged worktree and lists it
     await host.invokeCommand('swarm', 'stop', { sessionID: 'coord-2' });

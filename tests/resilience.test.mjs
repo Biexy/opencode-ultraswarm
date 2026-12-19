@@ -204,8 +204,8 @@ test('R1: worker & coord network_offline execution.failed preserves state, keeps
   }
 });
 
-test('R2+R3: SCHEMA_VERSION=4 v1/v2/v3->v4 migration, 0-write v4 reopen, v5 throws, hydrate reconcile, skip deleted, 1-shot Recovered delta <=3 SQL reads, barrier cw restore', async () => {
-  assert.equal(SCHEMA_VERSION, 4);
+test('R2+R3: SCHEMA_VERSION=5 v1/v2/v3/v4->v5 migration, .bak backup, 0-write v5 reopen, v6 throws, hydrate reconcile, skip deleted, 1-shot Recovered delta <=3 SQL reads, barrier cw restore', async () => {
+  assert.equal(SCHEMA_VERSION, 5);
   const dir = makeTempDir('us-r2-mig-');
   const cols = (s, t) => s.all(`PRAGMA table_info(${t})`).map((r) => r.name);
   const ts0 = Date.now();
@@ -226,28 +226,31 @@ test('R2+R3: SCHEMA_VERSION=4 v1/v2/v3->v4 migration, 0-write v4 reopen, v5 thro
       }
       const st = openStore(p, { dataDir: dir });
       try {
-        assert.equal(st.get('PRAGMA user_version').user_version, 4, `v${ver} must migrate to 4`);
+        assert.equal(st.get('PRAGMA user_version').user_version, 5, `v${ver} must migrate to 5`);
+        assert.ok(fs.existsSync(`${p}.bak.v${ver}`), `v${ver}->v5 must create .bak.v${ver} backup`);
         assert.ok(cols(st, 'workers').includes('pause_reason'));
+        assert.ok(cols(st, 'workers').includes('deps_json'));
         assert.ok(cols(st, 'swarms').includes('pause_reason'));
         assert.ok(cols(st, 'swarms').includes('paused_at'));
+        assert.ok(cols(st, 'swarms').includes('plan_json'));
         assert.equal(st.get("SELECT id FROM swarms WHERE id='s1'").id, 's1');
         st.run("UPDATE swarms SET status='stopped'");
       } finally {
         st.forceClose();
       }
-      // v4 0-write reopen
+      // v5 0-write reopen
       const st2 = openStore(p, { dataDir: dir });
       try {
         assert.equal(st2.get('SELECT COUNT(*) AS n FROM swarms').n, 1);
-        assert.equal(fs.existsSync(`${p}-wal`), false, `v${ver} reopened v4 must not create -wal`);
+        assert.equal(fs.existsSync(`${p}-wal`), false, `v${ver} reopened v5 must not create -wal`);
       } finally {
         st2.forceClose();
       }
     }
-    const v5 = path.join(dir, 'v5.db');
-    const r5 = openRawSqlite(v5);
-    try { r5.exec('PRAGMA user_version = 5;'); } finally { r5.close(); }
-    assert.throws(() => openStore(v5, { dataDir: dir }), /schema|version/i);
+    const v6 = path.join(dir, 'v6.db');
+    const r6 = openRawSqlite(v6);
+    try { r6.exec('PRAGMA user_version = 6;'); } finally { r6.close(); }
+    assert.throws(() => openStore(v6, { dataDir: dir }), /schema|version/i);
   } finally {
     rmTempDir(dir);
   }

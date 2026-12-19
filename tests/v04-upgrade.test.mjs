@@ -7,8 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { setup } from '../src/index.ts';
 import { loadConfig } from '../src/config.ts';
 import { createSwarmCommand } from '../src/commands.ts';
-import { buildUiSnapshot } from '../src/ui.ts';
-import { UI_ASSETS, UI_ASSETS_BYTES, UI_CSS, UI_HTML, UI_JS } from '../src/ui-assets.ts';
+import { buildBoardSnapshot } from '../src/rpc.ts';
 import { createMockV2Host, makeTempDir, resetGlobalSymbols, rmTempDir } from './helpers/mock-v2-host.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -98,42 +97,17 @@ test('v0.4.0 TUI: colon-free storage-safe id, 1-cell glyphs, zero timers/node:/o
     assert.equal(/\bfrom["']/.test(dist), false, 'dist/tui.js must preserve whitespace after from');
   }
 
-  // gui/init.js CJS syntax & opencode-desktop.dll <= 1.15 host API contract check
+  // gui/init.js CJS syntax & opencode-desktop.dll <= 1.15 API contract check (v0.5.0 allows AddPanel)
   const guiPath = path.join(ROOT, 'gui', 'init.js');
   const guiSrc = fs.readFileSync(guiPath, 'utf8');
   assert.doesNotThrow(() => new Function('ctx', 'require', 'module', 'exports', guiSrc), 'gui/init.js must be valid JS');
-  assert.equal(/\b(?:AddPanel|AddWindow|OpenBrowser)\b/.test(guiSrc), false, 'gui/init.js must stay within opencode-desktop.dll <= 1.15 APIs');
+  assert.equal(/\b(?:AddWindow|OpenBrowser|UI_RE|openUrl)\b/.test(guiSrc), false, 'gui/init.js must stay native-only within contract <= 1.15');
+  assert.equal(/\bAddPanel\b/.test(guiSrc), true, 'gui/init.js v0.5.0 registers native right-pane Swarm Board panel');
   assert.equal(/\bHostWindowCount\b/.test(guiSrc), true, 'gui/init.js must guard multi-window bye with HostWindowCount');
   assert.equal(/\bclientId\b/.test(guiSrc), true, 'gui/init.js must send unique per-window clientId');
 });
 
-test('v0.4.0 UI_ASSETS: inline SVG favicon, strict CSP/no external URLs, @__PURE__ IIFE, and byte cap', () => {
-  const assetSrc = fs.readFileSync(path.join(ROOT, 'src', 'ui-assets.ts'), 'utf8');
-  assert.match(assetSrc, /\/\*\s*@__PURE__\s*\*\/\s*\(\s*\(\s*\)\s*=>/, 'src/ui-assets.ts must keep /* @__PURE__ */ IIFE');
-
-  const faviconTag = UI_HTML.match(/<link\b[^>]*>/gi) || [];
-  assert.ok(
-    faviconTag.some((t) => /\brel=["'][^"']*\bicon\b[^"']*["']/i.test(t) && /\bhref=["']data:image\/svg\+xml[,;]/i.test(t)),
-    'UI_HTML must include an inline data:image/svg+xml favicon <link>',
-  );
-
-  const measured = Object.values(UI_ASSETS).reduce((n, a) => n + Buffer.byteLength(a.body, 'utf8'), 0);
-  assert.equal(UI_ASSETS_BYTES, measured);
-  assert.ok(UI_ASSETS_BYTES > 0 && UI_ASSETS_BYTES <= 20_480, `UI_ASSETS_BYTES ${UI_ASSETS_BYTES}B exceeds 20480B`);
-  assert.equal(UI_ASSETS['/'].body, UI_HTML);
-  assert.equal(UI_ASSETS['/app.css'].body, UI_CSS);
-  assert.equal(UI_ASSETS['/app.js'].body, UI_JS);
-
-  for (const [route, entry] of Object.entries(UI_ASSETS)) {
-    const body = entry.body;
-    assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(body), false, `${route} contains forbidden HTML sink`);
-    assert.equal(/\sstyle\s*=/i.test(body), false, `${route} contains forbidden inline style=`);
-    assert.equal(/https?:\/\//i.test(body), false, `${route} contains forbidden http(s):// URL`);
-  }
-  assert.equal(/\bon[a-z]+\s*=/i.test(`${UI_HTML}\n${UI_JS}`), false, 'UI_HTML/UI_JS must have zero on*= property handlers');
-});
-
-test('v0.4.0 buildUiSnapshot preserves existing fields and supports barriers, unmerged, diffStats', () => {
+test('v0.5.0 buildBoardSnapshot preserves existing fields and supports barriers, unmerged, diffStats, planView, queuedCount', () => {
   const baseSwarm = {
     id: 'sw-v04',
     title: 'cockpit',
@@ -157,7 +131,7 @@ test('v0.4.0 buildUiSnapshot preserves existing fields and supports barriers, un
   const barriers = [{ waiter: 'coordinator', targets: ['api'], sinceSeq: 3 }];
   const diffStats = { api: { files: 1, ins: 12, del: 4, stat: ' src/a.ts | 16 ++++++++++++----\n' } };
 
-  const snap = buildUiSnapshot({
+  const snap = buildBoardSnapshot({
     swarm: baseSwarm,
     workers,
     leases: [],
@@ -181,7 +155,7 @@ test('v0.4.0 buildUiSnapshot preserves existing fields and supports barriers, un
   assert.equal(snap.unmerged, 1);
   assert.deepEqual(snap.diffStats, diffStats);
 
-  const legacy = buildUiSnapshot({ swarm: baseSwarm, workers: [], leases: [], messages: [], now: 1000 });
+  const legacy = buildBoardSnapshot({ swarm: baseSwarm, workers: [], leases: [], messages: [], now: 1000 });
   assert.equal(legacy.swarm.id, 'sw-v04');
   assert.equal(legacy.stats.headSeq, 0);
 });
@@ -243,7 +217,7 @@ test('v0.4.0 loadConfig honors OPENCODE_CONFIG_DIR > XDG_CONFIG_HOME > ~/.config
   }
 });
 
-test('v0.4.0 /swarm ui redacts #token= in headless synthetic fallback and cleans token file on stop', async () => {
+test('v0.5.0 native-only /swarm board replaces removed /swarm ui and creates zero ui-url.txt', async () => {
   resetGlobalSymbols();
   const dataDir = makeTempDir('us-v04-ui-data-');
   const repoDir = makeTempDir('us-v04-ui-repo-');
@@ -253,38 +227,16 @@ test('v0.4.0 /swarm ui redacts #token= in headless synthetic fallback and cleans
   try {
     dispose = await setup(host.makeContext({ directory: repoDir, options: { data_dir: dataDir } }));
     host.seedSession({ id: 'c-ui', directory: repoDir });
-    await host.invokeCommand('swarm', 'check ui redaction', { sessionID: 'c-ui' });
-
-    await host.invokeCommand('swarm', 'ui', { sessionID: 'c-ui' });
-    assert.equal(fs.existsSync(urlFile), true, 'ui-url.txt must be created when no TUI/GUI listener is active');
-    const storedUrl = fs.readFileSync(urlFile, 'utf8').trim();
-    assert.match(storedUrl, /^http:\/\/127\.0\.0\.1:\d+\/#token=\S+$/);
-    const rawToken = storedUrl.split('#token=')[1];
-    assert.ok(rawToken.length >= 32, 'stored token must be >= 32 chars');
-    if (process.platform !== 'win32') {
-      assert.equal(fs.statSync(urlFile).mode & 0o777, 0o600, 'ui-url.txt must be mode 0o600 on POSIX');
-    }
-
+    await host.invokeCommand('swarm', 'check native board', { sessionID: 'c-ui' });
+    await host.invokeCommand('swarm', 'board 10', { sessionID: 'c-ui' });
     const syn = host.calls.synthetic[host.calls.synthetic.length - 1];
-    assert.ok(syn, 'expected synthetic fallback message when headless');
-    assert.equal(syn.text.includes(rawToken), false, 'synthetic text must never contain raw UI token');
-    assert.equal(syn.text.includes('#token='), false, 'synthetic /swarm ui text must not contain raw #token=');
-    assert.equal((syn.description || '').includes(rawToken), false, 'synthetic description must never contain raw UI token');
-    assert.match(syn.text, /http:\/\/127\.0\.0\.1:\d+\//);
-    assert.equal(syn.text.includes('ui-url.txt'), true, 'synthetic fallback must point operator to ui-url.txt');
-    for (const p of host.calls.prompt) {
-      assert.equal(String(p.text || '').includes(rawToken), false, 'prompt must never contain raw UI token');
-    }
-
-    await host.invokeCommand('swarm', 'ui stop', { sessionID: 'c-ui' });
-    assert.equal(fs.existsSync(urlFile), false, 'ui-url.txt must be deleted on /swarm ui stop');
-
-    await host.invokeCommand('swarm', 'ui', { sessionID: 'c-ui' });
-    assert.equal(fs.existsSync(urlFile), true);
+    assert.ok(syn && /^Board /.test(syn.text), 'expected native zero-LLM /swarm board output');
+    assert.equal(fs.existsSync(urlFile), false, 'native-only v0.5.0 must never write ui-url.txt');
+    const bSnap = await host.callRpc('board', { sessionID: 'c-ui' });
+    assert.ok(bSnap && bSnap.swarm && Array.isArray(bSnap.messages));
     await host.invokeCommand('swarm', 'stop', { sessionID: 'c-ui' });
-    assert.equal(fs.existsSync(urlFile), true, 'ui-url.txt stays alive across /swarm stop for post-stop retention');
-    await host.invokeCommand('swarm', 'ui stop', { sessionID: 'c-ui' });
-    assert.equal(fs.existsSync(urlFile), false, 'ui-url.txt must be deleted on /swarm ui stop');
+    const postSnap = await host.callRpc('board', { sessionID: 'c-ui' });
+    assert.equal(postSnap.postStop, true, 'post-stop board RPC must retain snapshot');
   } finally {
     if (dispose) await dispose();
     host.closeAllSubscribers();
@@ -292,27 +244,6 @@ test('v0.4.0 /swarm ui redacts #token= in headless synthetic fallback and cleans
     rmTempDir(repoDir);
     rmTempDir(dataDir);
   }
-
-  // Belt-and-suspenders: synthetic sanitizer must never pass raw #token= through on any passive reply
-  const h2 = createMockV2Host();
-  const cmd = createSwarmCommand({
-    ctx: h2.makeContext(),
-    notify: () => false,
-    startSwarm: async () => { throw new Error('unused'); },
-    getStatus: () => null,
-    stopSwarm: () => ({ stopped: false }),
-    killWorker: () => false,
-    pause: () => ({ ok: false, reason: 'noop' }),
-    resume: () => ({ ok: false, reason: 'noop' }),
-    steer: () => false,
-    switchModel: () => { throw new Error('leaked http://127.0.0.1:9/#token=supersecret999'); },
-    startUi: () => ({ url: 'http://127.0.0.1:9/#token=supersecret888', port: 9 }),
-    stopUi: () => false,
-  });
-  await cmd.execute({ sessionID: 's1', prompt: { text: 'model w1 bad/id' } });
-  const last = h2.calls.synthetic[h2.calls.synthetic.length - 1];
-  assert.ok(last);
-  assert.equal(last.text.includes('supersecret999'), false, 'raw #token= must be redacted before session.synthetic');
 });
 
 test('v0.4.0 RPC ping/bye client tracking (tui/gui) prevents sticky silent drop', async () => {
@@ -431,21 +362,18 @@ test('v0.4.0 RPC barrierTargets and UiSnapshot barriers exclude targets already 
     const parked = JSON.parse((await host.invokeTool('swarm_wait', { since: st0.head, wait_for: ['w1', 'w2'] }, { sessionID: 'c-bar' })).content);
     assert.equal(parked.parked, true);
 
-    await host.invokeCommand('swarm', 'ui', { sessionID: 'c-bar' });
-    const uiUrl = fs.readFileSync(path.join(dataDir, 'ui-url.txt'), 'utf8').trim();
     const rpc1 = await host.callRpc('snapshot', { sessionID: 'c-bar' });
-    const ui1 = await readFirstSseSnapshot(uiUrl);
+    const brd1 = await host.callRpc('board', { sessionID: 'c-bar' });
     assert.deepEqual(rpc1.barrierTargets, ['w1', 'w2']);
-    assert.deepEqual(ui1.barriers.map((b) => b.targets), [['w1', 'w2']]);
+    assert.deepEqual(brd1.barriers.map((b) => b.targets), [['w1', 'w2']]);
 
     await host.invokeTool('board_post', { text: 'w1 finished cleanly', kind: 'done' }, { sessionID: w1.sessionId });
     const rpc2 = await host.callRpc('snapshot', { sessionID: 'c-bar' });
-    const ui2 = await readFirstSseSnapshot(uiUrl);
+    const brd2 = await host.callRpc('board', { sessionID: 'c-bar' });
     assert.deepEqual(rpc2.barrierTargets, ['w2']);
-    assert.deepEqual(ui2.barriers.map((b) => b.targets), [['w2']]);
+    assert.deepEqual(brd2.barriers.map((b) => b.targets), [['w2']]);
     const st1 = JSON.parse((await host.invokeTool('swarm', { action: 'status' }, { sessionID: 'c-bar' })).content);
     assert.deepEqual(st1.barriers[0].waitFor, ['w1', 'w2']);
-    await host.invokeCommand('swarm', 'ui stop', { sessionID: 'c-bar' });
   } finally {
     if (dispose) await dispose();
     host.closeAllSubscribers();

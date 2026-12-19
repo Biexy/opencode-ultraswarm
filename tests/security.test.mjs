@@ -5,24 +5,16 @@ import path from "node:path";
 import test from "node:test";
 import {
   MAX_POST_BYTES,
-  UI_SECURITY_HEADERS,
   assertValidWorkerName,
   checkPostSize,
   framePeerMessage,
-  generateUiToken,
-  hasValidBearerToken,
-  isAllowedFetchSite,
-  isAllowedLoopbackHost,
-  isAllowedLoopbackOrigin,
   isDisallowedMergePath,
   isInsideRealRoot,
   isValidWorkerName,
   normalizeRelPath,
   redactSecrets,
   resolveSafePath,
-  timingSafeEqualStr,
   validateWorkerName,
-  verifyUiRequest,
 } from "../src/security.ts";
 
 function makeTmpDir(prefix = "ultraswarm-sec-") {
@@ -184,70 +176,17 @@ test("checkPostSize enforces UTF-8 byte cap and redactSecrets strips credentials
   assert.ok(inner.includes("[SWARM-DATA]"));
 });
 
-test("loopback UI auth enforces 256-bit token, exact Host/Origin, timingSafeEqual Bearer, and strict CSP", () => {
-  const t1 = generateUiToken();
-  const t2 = generateUiToken();
-  assert.notEqual(t1, t2);
-  assert.equal(Buffer.from(t1, "base64url").length, 32);
-  assert.equal(timingSafeEqualStr(t1, t1), true);
-  assert.equal(timingSafeEqualStr(t1, t2), false);
-  assert.equal(timingSafeEqualStr(t1, t1.slice(0, -1)), false);
-  assert.equal(timingSafeEqualStr("", ""), false);
-
-  const port = 43210;
-  assert.equal(isAllowedLoopbackHost("127.0.0.1:43210", port), true);
-  for (const h of [undefined, "", "localhost:43210", "127.0.0.1:43211", "127.0.0.1", "0.0.0.0:43210", "[::1]:43210", "evil.test:43210", ["127.0.0.1:43210"]]) {
-    assert.equal(isAllowedLoopbackHost(h, port), false, `expected bad host: ${String(h)}`);
-  }
-
-  assert.equal(isAllowedLoopbackOrigin(undefined, port), true);
-  assert.equal(isAllowedLoopbackOrigin("http://127.0.0.1:43210", port), true);
-  for (const o of ["", "null", "https://127.0.0.1:43210", "http://localhost:43210", "http://evil.test", ["http://127.0.0.1:43210"]]) {
-    assert.equal(isAllowedLoopbackOrigin(o, port), false, `expected bad origin: ${String(o)}`);
-  }
-
-  assert.equal(hasValidBearerToken(`Bearer ${t1}`, t1), true);
-  assert.equal(hasValidBearerToken(`bearer ${t1}`, t1), false);
-  assert.equal(hasValidBearerToken(`Bearer  ${t1}`, t1), false);
-  assert.equal(hasValidBearerToken(t1, t1), false);
-  assert.equal(hasValidBearerToken([`Bearer ${t1}`], t1), false);
-  assert.equal(hasValidBearerToken(undefined, t1), false);
-  assert.equal(hasValidBearerToken("Bearer x", ""), false);
-
-  assert.deepEqual(verifyUiRequest({ host: "127.0.0.1:43210", authorization: `Bearer ${t1}` }, port, t1), { ok: true });
-  assert.deepEqual(verifyUiRequest({ host: "127.0.0.1:43210", origin: "http://127.0.0.1:43210" }, port, t1, { requireAuth: false }), { ok: true });
-  assert.equal(verifyUiRequest({ host: "127.0.0.1:43210" }, port, t1).status, 401);
-  assert.equal(verifyUiRequest({ host: "evil.test:43210", authorization: `Bearer ${t1}` }, port, t1).status, 403);
-  assert.equal(verifyUiRequest({ host: "127.0.0.1:43210", origin: "https://evil.test", authorization: `Bearer ${t1}` }, port, t1).status, 403);
-
-  // Sec-Fetch-Site enforced only when requireAuth !== false
-  assert.equal(isAllowedFetchSite(undefined), true);
-  assert.equal(isAllowedFetchSite("same-origin"), true);
-  assert.equal(isAllowedFetchSite("none"), true);
-  for (const s of ["cross-site", "same-site", "", "SAME-ORIGIN", ["same-origin"]]) {
-    assert.equal(isAllowedFetchSite(s), false, `expected bad fetch site: ${String(s)}`);
-    assert.equal(verifyUiRequest({ host: "127.0.0.1:43210", authorization: `Bearer ${t1}`, "sec-fetch-site": s }, port, t1).status, 403);
-  }
-  assert.deepEqual(verifyUiRequest({ host: "127.0.0.1:43210", authorization: `Bearer ${t1}`, "sec-fetch-site": "same-origin" }, port, t1), { ok: true });
-  assert.deepEqual(verifyUiRequest({ host: "127.0.0.1:43210", authorization: `Bearer ${t1}`, "sec-fetch-site": "none" }, port, t1), { ok: true });
-  assert.deepEqual(verifyUiRequest({ host: "127.0.0.1:43210", "sec-fetch-site": "cross-site" }, port, t1, { requireAuth: false }), { ok: true });
-
-  assert.equal(Object.isFrozen(UI_SECURITY_HEADERS), true);
-  assert.match(UI_SECURITY_HEADERS["Content-Security-Policy"], /default-src 'none'/);
-  assert.match(UI_SECURITY_HEADERS["Content-Security-Policy"], /script-src 'self'/);
-  assert.match(UI_SECURITY_HEADERS["Content-Security-Policy"], /frame-ancestors 'none'/);
-  assert.equal(UI_SECURITY_HEADERS["X-Content-Type-Options"], "nosniff");
-  assert.equal(UI_SECURITY_HEADERS["Referrer-Policy"], "no-referrer");
-  assert.equal(UI_SECURITY_HEADERS["Cache-Control"], "no-store");
-});
-
-test("v0.2.0 deleted unused exports are absent", async () => {
-  const [secMod, boardMod, uiMod] = await Promise.all([
+test("native-only v0.5.0 deleted Web UI & unused exports are absent", async () => {
+  const [secMod, boardMod] = await Promise.all([
     import("../src/security.ts"),
     import("../src/board.ts"),
-    import("../src/ui.ts"),
   ]);
-  assert.equal("MAX_INLINE_POST_CHARS" in secMod, false, "MAX_INLINE_POST_CHARS must be deleted");
+  for (const sym of [
+    "MAX_INLINE_POST_CHARS", "UI_SECURITY_HEADERS", "MAX_UI_CLIENTS", "MAX_UI_BODY_BYTES",
+    "generateUiToken", "verifyUiRequest", "isAllowedLoopbackHost", "isAllowedLoopbackOrigin",
+    "hasValidBearerToken", "isAllowedFetchSite", "timingSafeEqualStr",
+  ]) {
+    assert.equal(sym in secMod, false, `${sym} must be deleted in native-only v0.5.0`);
+  }
   assert.equal("deleteSwarmSpools" in boardMod, false, "deleteSwarmSpools must be deleted");
-  assert.equal("startUiServer" in uiMod, false, "startUiServer must be deleted");
 });

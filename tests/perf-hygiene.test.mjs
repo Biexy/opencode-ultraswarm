@@ -10,7 +10,6 @@ import { postMessage, readBoard } from '../src/board.ts';
 import { defaultConfig } from '../src/config.ts';
 import { getRegistry } from '../src/registry.ts';
 import { COORDINATOR_ACTIVATION_HINT, COORDINATOR_CHARTER, WORKER_CHARTER } from '../src/charter.ts';
-import { UI_ASSETS_BYTES } from '../src/ui-assets.ts';
 import { TOOL_NAMES, WORKER_TOOL_NAMES } from '../src/types.ts';
 import { createMockV2Host, makeTempDir, resetGlobalSymbols, rmTempDir } from './helpers/mock-v2-host.mjs';
 
@@ -45,7 +44,6 @@ test('hygiene: v0.2.0 deps, config, source/bundle/line-length, charter/UI/wire/p
   assert.ok(WORKER_CHARTER.length > 0 && WORKER_CHARTER.length <= 1_350, `WORKER_CHARTER ${WORKER_CHARTER.length}c > 1350c`);
   assert.ok(Math.ceil(WORKER_CHARTER.length / 4) <= 338, 'WORKER_CHARTER exceeds 338 tok');
   assert.ok(COORDINATOR_ACTIVATION_HINT.length > 0 && COORDINATOR_ACTIVATION_HINT.length <= 100, `COORDINATOR_ACTIVATION_HINT ${COORDINATOR_ACTIVATION_HINT.length}c > 100c`);
-  assert.ok(UI_ASSETS_BYTES > 0 && UI_ASSETS_BYTES <= 20_480, `UI_ASSETS_BYTES ${UI_ASSETS_BYTES}B > 20480B`);
 
   const srcFiles = walk(path.join(ROOT, 'src')).filter((f) => f.endsWith('.ts'));
   assert.ok(srcFiles.length > 0);
@@ -58,7 +56,6 @@ test('hygiene: v0.2.0 deps, config, source/bundle/line-length, charter/UI/wire/p
     const txt = fs.readFileSync(f, 'utf8');
     const lines = txt.length ? txt.replace(/\n$/, '').split('\n') : [];
     prodLines += lines.length;
-    if (base === 'ui-assets.ts') continue;
     nonWsBytes += Buffer.byteLength(txt.replace(/\s+/g, ''), 'utf8');
     for (const ln of lines) {
       if (base === 'charter.ts' && /^\s*export\s+const\s+\w+_(?:CHARTER|HINT)\b/.test(ln)) continue;
@@ -67,8 +64,8 @@ test('hygiene: v0.2.0 deps, config, source/bundle/line-length, charter/UI/wire/p
       if (ln.length > maxCodeLineLen) maxCodeLineLen = ln.length;
     }
   }
-  // v0.4.1: core src/*.ts (excluding lazy ui-assets.ts) nonWs <= 232,500 B; over240 <= 64
-  assert.ok(nonWsBytes <= 232_500, `core non-ws src/*.ts ${nonWsBytes}B exceeds 232500B budget`);
+  // v0.5.0 Native-Only: core src/*.ts nonWs <= 248,000 B; over240 <= 64
+  assert.ok(nonWsBytes <= 248_000, `core non-ws src/*.ts ${nonWsBytes}B exceeds 248000B budget`);
   assert.ok(over240 <= 64, `code lines >240c count ${over240} exceeds 64 budget`);
   assert.ok(maxCodeLineLen <= 1_739, `maxCodeLineLen ${maxCodeLineLen}c exceeds 1739c budget`);
 
@@ -77,35 +74,33 @@ test('hygiene: v0.2.0 deps, config, source/bundle/line-length, charter/UI/wire/p
   const tuiFile = path.join(ROOT, 'dist', 'tui.js');
   if (fs.existsSync(distFile)) {
     const buf = fs.readFileSync(distFile);
+    const dStr = buf.toString('utf8');
     assert.equal(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf, false, 'BOM in dist/index.js');
-    assert.ok(buf.length <= 168_000, `dist/index.js ${buf.length}B exceeds 168000B v0.4.1 budget`);
     assert.ok(buf.length <= 183_300, `dist/index.js ${buf.length}B exceeds 183300B hard ceiling`);
-    assert.equal(fs.existsSync(uiFile), true, 'dist/ui.js must be built alongside dist/index.js');
-    const ubuf = fs.readFileSync(uiFile);
-    assert.equal(ubuf[0] === 0xef && ubuf[1] === 0xbb && ubuf[2] === 0xbf, false, 'BOM in dist/ui.js');
-    assert.ok(ubuf.length > 0 && ubuf.length <= 24_576, `dist/ui.js ${ubuf.length}B exceeds 24576B budget`);
+    assert.equal(dStr.includes('node:http'), false, 'dist/index.js must have 0 node:http');
+    assert.equal(dStr.includes('./ui.js'), false, 'dist/index.js must have 0 ./ui.js');
+    assert.equal(fs.existsSync(uiFile), false, 'dist/ui.js must be absent in native-only v0.5.0');
     assert.equal(fs.existsSync(tuiFile), true, 'dist/tui.js must be built alongside dist/index.js');
     const tbuf = fs.readFileSync(tuiFile);
     assert.equal(tbuf[0] === 0xef && tbuf[1] === 0xbb && tbuf[2] === 0xbf, false, 'BOM in dist/tui.js');
     assert.ok(tbuf.length > 0 && tbuf.length <= 12_288, `dist/tui.js ${tbuf.length}B exceeds 12288B budget`);
 
-    // Synchronous 8-file publish inventory check (matches package.json "files" without 2.2s npm cold boot)
+    // Synchronous 8-file native-only publish inventory check (matches package.json "files" incl. docs/PLAYBOOK.md)
     const distEntries = fs.readdirSync(path.join(ROOT, 'dist')).map((n) => `dist/${n}`).sort();
     const guiEntries = fs.readdirSync(path.join(ROOT, 'gui')).map((n) => `gui/${n}`).sort();
-    const expectedPack = ['LICENSE', 'README.md', ...distEntries, ...guiEntries, 'package.json'].sort();
+    const expectedPack = ['LICENSE', 'README.md', ...distEntries, 'docs/PLAYBOOK.md', ...guiEntries, 'package.json'].sort();
     assert.deepEqual(expectedPack, [
       'LICENSE',
       'README.md',
       'dist/index.js',
       'dist/tui.js',
-      'dist/ui.js',
+      'docs/PLAYBOOK.md',
       'gui/init.js',
       'gui/plugin.toml',
       'package.json',
     ], `expected 8 publishable files, got ${JSON.stringify(expectedPack)}`);
-    assert.equal(expectedPack.some((p) => p.startsWith('docs/')), false, `pack must exclude docs/: ${JSON.stringify(expectedPack)}`);
   }
-  assert.deepEqual(pkg.files, ['dist', 'gui', 'README.md'], 'package.json files must ship dist, gui, and README.md only');
+  assert.deepEqual(pkg.files, ['dist', 'gui', 'docs/PLAYBOOK.md', 'README.md'], 'package.json files must ship dist, gui, docs/PLAYBOOK.md, and README.md');
 
   // Wire tokens: solo 0, coordinator <= 1050, worker <= 550
   resetGlobalSymbols();
@@ -189,7 +184,6 @@ test('perf budgets: setup() <=15ms (0 idle timers/ports), board_post <=5ms, boar
     for (let i = 0; i < runs; i += 1) {
       const d = await setup(host.makeContext({ directory: repoDir, options: { data_dir: dataDir } }));
       assert.equal(getRegistry().hasWatchdog, false);
-      assert.equal(getRegistry().uis.size, 0);
       await d();
     }
     const setupAvgMs = (performance.now() - t0) / runs;

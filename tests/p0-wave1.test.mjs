@@ -10,7 +10,6 @@ import { openStore } from '../src/store.ts';
 import { defaultConfig } from '../src/config.ts';
 import { getRegistry, DB_FILENAME } from '../src/registry.ts';
 import { COORDINATOR_CHARTER, isSwarmTaggedPart, upsertEphemeralDelta, stripSwarmTaggedParts } from '../src/charter.ts';
-import { UI_ASSETS_BYTES, UI_CSS, UI_HTML, UI_JS } from '../src/ui-assets.ts';
 import { EPHEMERAL_META_KEY } from '../src/types.ts';
 import { createMockV2Host, makeTempDir, resetGlobalSymbols, rmTempDir } from './helpers/mock-v2-host.mjs';
 import { createTempGitRepo, gitSync } from './helpers/git-fixture.mjs';
@@ -18,20 +17,16 @@ import { createTempGitRepo, gitSync } from './helpers/git-fixture.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const parseRes = (r) => JSON.parse(r.content);
 
-test('P0-1: UI_ASSETS_BYTES matches exact sum and dist/index.js externalizes UI into dist/ui.js', () => {
-  const expected = Buffer.byteLength(UI_HTML, 'utf8') + Buffer.byteLength(UI_CSS, 'utf8') + Buffer.byteLength(UI_JS, 'utf8');
-  assert.equal(UI_ASSETS_BYTES, expected);
+test('P0-1: v0.5.0 native-only dist/index.js omits Web UI, node:http, ./ui.js, and dist/ui.js', () => {
   const distPath = path.join(ROOT, 'dist', 'index.js');
   const uiPath = path.join(ROOT, 'dist', 'ui.js');
+  assert.equal(fs.existsSync(uiPath), false, 'dist/ui.js must not exist in native-only v0.5.0');
   if (fs.existsSync(distPath)) {
     const dist = fs.readFileSync(distPath, 'utf8');
     assert.equal(dist.split('<!doctype html>').length - 1, 0, 'dist/index.js must not inline UI HTML');
     assert.equal(dist.includes('UI_ASSETS_BYTES'), false);
-    assert.equal(dist.includes('./ui.js'), true, 'dist/index.js must lazy-import ./ui.js');
-    assert.equal(fs.existsSync(uiPath), true, 'dist/ui.js must exist');
-    const uiDist = fs.readFileSync(uiPath, 'utf8');
-    assert.equal(uiDist.split('<!doctype html>').length - 1, 1, 'dist/ui.js must contain UI HTML exactly once');
-    assert.equal(uiDist.includes('UI_ASSETS_BYTES'), false);
+    assert.equal(dist.includes('./ui.js'), false, 'dist/index.js must not reference ./ui.js');
+    assert.equal(dist.includes('node:http'), false, 'dist/index.js must not import node:http');
   }
 });
 
@@ -56,14 +51,14 @@ test('P0-2: /swarm strict parser, kill <name|all> [--force], stop [--force], not
   assert.equal(parseSwarmCommand('kill --bad').op, 'error');
   assert.equal(parseSwarmCommand('kill a b').op, 'error');
 
-  // Reject unknown -flags on pause/resume/model/steer/ui
-  for (const bad of ['pause --bad', 'pause -x', 'pause a b', 'resume --bad', 'resume --extend --bad', 'model --bad', 'model w1 --bad', 'steer --bad hi', 'steer @-x hi', 'ui --bad', 'ui restart']) {
+  // Reject unknown -flags on pause/resume/model/steer/board/diff
+  for (const bad of ['pause --bad', 'pause -x', 'pause a b', 'resume --bad', 'resume --extend --bad', 'model --bad', 'model w1 --bad', 'steer --bad hi', 'steer @-x hi', 'board --bad', 'diff --bad']) {
     assert.equal(parseSwarmCommand(bad).op, 'error', `expected error for: ${bad}`);
   }
   // Allow flag-like text in steer message body
   assert.deepEqual(parseSwarmCommand('steer @w1 --check lint'), { op: 'steer', name: 'w1', text: '--check lint' });
   assert.deepEqual(parseSwarmCommand('resume --extend w1'), { op: 'resume', name: 'w1', extend: true });
-  assert.deepEqual(parseSwarmCommand('model w1 p/m'), { op: 'model', name: 'w1', model: 'p/m' });
+  assert.deepEqual(parseSwarmCommand('model w1 p/m'), { op: 'model', name: 'w1', model: 'p/m', force: false });
 
   // notify hook returns true -> skips synthetic; returns false/absent -> synthetic with 1-line description <= 120c
   const notes = [];
@@ -501,7 +496,7 @@ test('P0-7: same-provider retry clamps invalid variant against model.list varian
   const wtSrc = fs.readFileSync(path.join(ROOT, 'src', 'worktree.ts'), 'utf8');
   assert.match(wtSrc, /GIT_TERMINAL_PROMPT:\s*"0"/);
   assert.match(wtSrc, /GCM_INTERACTIVE:\s*"never"/);
-  assert.match(wtSrc, /stdio:\s*\["ignore",\s*"pipe",\s*"pipe"\]/);
+  assert.match(wtSrc, /stdio:\s*\[(?:hi\s*\?\s*"pipe"\s*:\s*)?"ignore",\s*"pipe",\s*"pipe"\]/);
 
   resetGlobalSymbols();
   const dataDir = makeTempDir('us-p0-vc-data-');

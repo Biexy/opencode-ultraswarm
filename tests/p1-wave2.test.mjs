@@ -34,8 +34,8 @@ const V2_SCHEMA_SQL = [
   'PRAGMA user_version = 2;',
 ].join('\n');
 
-test('P1-1: SCHEMA_VERSION=4 v2->v4 additive migration preserves rows & pruneFinishedSwarms returns checkpoint refs', () => {
-  assert.equal(SCHEMA_VERSION, 4);
+test('P1-1: SCHEMA_VERSION=5 v2->v5 additive migration preserves rows & pruneFinishedSwarms returns checkpoint refs', () => {
+  assert.equal(SCHEMA_VERSION, 5);
   const dir = makeTempDir('us-p1-v23-');
   const dbPath = path.join(dir, 'swarm.db');
   const raw = openRawSqlite(dbPath);
@@ -59,7 +59,7 @@ test('P1-1: SCHEMA_VERSION=4 v2->v4 additive migration preserves rows & pruneFin
 
   const st = openStore(dbPath, { dataDir: dir });
   try {
-    assert.equal(st.get('PRAGMA user_version').user_version, 4);
+    assert.equal(st.get('PRAGMA user_version').user_version, 5);
     assert.deepEqual(st.get('SELECT id, title, seq_head, coord_read_seq FROM swarms WHERE id=?', 'sw-keep'), { id: 'sw-keep', title: 'keep', seq_head: 7, coord_read_seq: 5 });
     const cols = st.all('PRAGMA table_info(checkpoints)').map((r) => r.name);
     for (const c of ['id', 'swarm_id', 'label', 'reason', 'head_sha', 'ref_name', 'state_json', 'created_at']) assert.ok(cols.includes(c));

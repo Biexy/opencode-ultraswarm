@@ -15,7 +15,6 @@ import { acquireLeases, checkFileAccess, releaseLeases } from '../src/leases.ts'
 import { inferMessageKind, parseMentions } from '../src/mentions.ts';
 import { CLIENT_TTL_MS, DB_FILENAME, getRegistry } from '../src/registry.ts';
 import { classifyProviderError, createRuntime, parseModelSpec } from '../src/runtime.ts';
-import { UI_JS } from '../src/ui-assets.ts';
 import {
   framePeerMessage,
   isUncOrDevicePath,
@@ -25,7 +24,6 @@ import {
   unwrapWinVerbatim,
 } from '../src/security.ts';
 import { checkDbHealth, openStore, pruneFinishedSwarms } from '../src/store.ts';
-import { createUiController } from '../src/ui.ts';
 import { createWorktree, mergeWorktree, salvageWorktree } from '../src/worktree.ts';
 import { createTempGitRepo, gitSync } from './helpers/git-fixture.mjs';
 import {
@@ -593,8 +591,8 @@ test('v0.4.1 \\0scoped post-[done] lease block, 0-path WRITE_TOOLS fail-closed, 
     const w = parseRes(await host.invokeTool('swarm', {
       action: 'add', name: 'ed', brief: 'Scoped editor testing 0-path fail-closed write guard.', leases: ['src/a.txt'],
     }, { sessionID: 'c-w0' })).workers[0];
-    await assert.rejects(() => host.runToolBefore({ tool: 'write', sessionID: w.sessionId, input: {} }), /missing verifiable target path/i);
-    await assert.rejects(() => host.runToolBefore({ tool: 'write', sessionID: w.sessionId, input: { filePath: '/dev/null' } }), /missing verifiable target path/i);
+    await assert.rejects(() => host.runToolBefore({ tool: 'write', sessionID: w.sessionId, input: {} }), /missing (?:verifiable target )?path/i);
+    await assert.rejects(() => host.runToolBefore({ tool: 'write', sessionID: w.sessionId, input: { filePath: '/dev/null' } }), /missing (?:verifiable target )?path/i);
     await assert.rejects(() => host.runToolBefore({ tool: 'notebook_edit', sessionID: w.sessionId, input: { notebook_path: 'src/b.txt' } }), /outside leases/i);
     await assert.rejects(() => host.runToolBefore({ tool: 'multi_edit', sessionID: w.sessionId, input: { edits: [{ path: 'src/b.txt' }] } }), /outside leases/i);
     await assert.rejects(() => host.runToolBefore({ tool: 'apply_patch', sessionID: w.sessionId, input: { diff: 'diff --git a/src/b.txt b/src/b.txt\n' } }), /outside leases/i);
@@ -783,7 +781,7 @@ test('v0.4.1 Named-Pipe/UDS cross-process lock, WAL->DELETE 0-write reopen, corr
   }
 });
 
-test('v0.4.1 CLIENT_TTL_MS multi-window clientId, dynamic startUi, 1MB SSE cap, /swarm merge|models|doctor & zero-PII canary gate', { timeout: 30_000 }, async () => {
+test('v0.4.1 CLIENT_TTL_MS multi-window clientId, native board RPC, /swarm merge|models|doctor & zero-PII canary gate', { timeout: 30_000 }, async () => {
   // Parser: -- escape, autoTitle, 1-word typo hint, merge|models|doctor
   assert.deepEqual(parseSwarmCommand('/swarm -- status check everything', { active: false }), { op: 'start', task: 'status check everything' });
   assert.deepEqual(parseSwarmCommand('/swarm merge w1 --check'), { op: 'merge', name: 'w1', all: false, mode: 'check' });
@@ -814,7 +812,7 @@ test('v0.4.1 CLIENT_TTL_MS multi-window clientId, dynamic startUi, 1MB SSE cap, 
     assert.equal(reg.hasActiveClient(t0 + CLIENT_TTL_MS + 1), false, 'stale client must expire after CLIENT_TTL_MS');
     reg.dropClient();
 
-    // Dynamic startUi across Swarm #1 -> post-stop lastSwarms -> Swarm #2 + zero-PII canary doctor audit
+    // Native board RPC across Swarm #1 -> post-stop lastSwarms -> Swarm #2 + zero-PII canary doctor audit
     const canaries = [
       'CANARY_TITLE_7719',
       'CANARY_BODY_8821',
@@ -824,26 +822,16 @@ test('v0.4.1 CLIENT_TTL_MS multi-window clientId, dynamic startUi, 1MB SSE cap, 
     host.seedSession({ id: 'c-sw1', directory: repo.dir });
     await host.invokeCommand('swarm', `-- ${canaries[0]} build feature`, { sessionID: 'c-sw1' });
     const w1 = parseRes(await host.invokeTool('swarm', {
-      action: 'add', name: 'w1', brief: 'Worktree worker for dynamic UI and CLI merge test.',
+      action: 'add', name: 'w1', brief: 'Worktree worker for native board and CLI merge test.',
       workspace: 'worktree', leases: ['src/a.txt'],
     }, { sessionID: 'c-sw1' })).workers[0];
     await host.invokeTool('board_post', { text: `@w1 ${canaries[1]}` }, { sessionID: 'c-sw1' });
     await host.invokeCommand('swarm', `checkpoint save ${canaries[2]}`, { sessionID: 'c-sw1' });
     fs.writeFileSync(path.join(w1.worktreePath, canaries[3]), 'dirty\n', 'utf8');
 
-    // /swarm ui starts server once; verify POST 405 & localhost 403 hint
-    await host.invokeCommand('swarm', 'ui', { sessionID: 'c-sw1' });
-    const url1 = fs.readFileSync(path.join(dataDir, 'ui-url.txt'), 'utf8').trim();
-    const port1 = Number(new URL(url1).port);
-    const post405 = await httpReq(port1, { method: 'POST', reqPath: '/', headers: { host: `127.0.0.1:${port1}` } });
-    assert.equal(post405.status, 405);
-    assert.equal(post405.headers.allow, 'GET');
-    const loc403 = await httpReq(port1, { method: 'GET', reqPath: '/', headers: { host: `localhost:${port1}` } });
-    assert.equal(loc403.status, 403);
-    assert.match(loc403.body, new RegExp(`http://127\\.0\\.0\\.1:${port1}/`));
-
-    const [ev1] = await readSseEvents(url1, 1);
-    assert.equal(ev1.data.swarm.id, w1.swarmId);
+    const b1 = await host.callRpc('board', { sessionID: 'c-sw1' });
+    assert.equal(b1.swarm.id, w1.swarmId);
+    reg.dropClient();
 
     // Zero-LLM /swarm models & /swarm doctor + zero-PII canary audit
     await host.invokeCommand('swarm', 'models', { sessionID: 'c-sw1' });
@@ -853,10 +841,9 @@ test('v0.4.1 CLIENT_TTL_MS multi-window clientId, dynamic startUi, 1MB SSE cap, 
     const diagReport = await reg.diagnose(slot);
     await host.invokeCommand('swarm', 'doctor', { sessionID: 'c-sw1' });
     const docTxt = host.calls.synthetic[host.calls.synthetic.length - 1].text;
-    assert.match(docTxt, /Swarm doctor v0\.4\.1/);
-    const rawToken = url1.split('#token=')[1];
+    assert.match(docTxt, /Swarm doctor v0\.5\.0/);
     const auditBlob = `${JSON.stringify(diagReport)}\n${docTxt}`;
-    for (const c of [...canaries, rawToken]) {
+    for (const c of canaries) {
       assert.equal(auditBlob.includes(c), false, `doctor/diagnose leaked canary: ${c}`);
     }
 
@@ -869,18 +856,17 @@ test('v0.4.1 CLIENT_TTL_MS multi-window clientId, dynamic startUi, 1MB SSE cap, 
     assert.match(host.calls.synthetic[host.calls.synthetic.length - 1].text, /1\/1 ok/);
     assert.equal(fs.readFileSync(path.join(repo.dir, 'src/a.txt'), 'utf8'), 'a-via-cli-merge\n');
 
-    // Stop Swarm #1 -> SAME UI serves postStop snapshot -> Start Swarm #2 -> SAME UI switches to Swarm #2 without restart!
+    // Stop Swarm #1 -> board RPC serves postStop snapshot -> Start Swarm #2 -> board RPC serves Swarm #2!
     await host.invokeCommand('swarm', 'stop', { sessionID: 'c-sw1' });
-    const [evPost] = await readSseEvents(url1, 1);
-    assert.equal(evPost.data.postStop, true);
-    assert.equal(evPost.data.swarm.id, w1.swarmId);
+    const bPost = await host.callRpc('board', { sessionID: 'c-sw1' });
+    assert.equal(bPost.postStop, true);
+    assert.equal(bPost.swarm.id, w1.swarmId);
 
     host.seedSession({ id: 'c-sw2', directory: repo.dir });
     await host.invokeCommand('swarm', 'second swarm live switch', { sessionID: 'c-sw2' });
     const st2 = parseRes(await host.invokeTool('swarm', { action: 'status' }, { sessionID: 'c-sw2' }));
-    const [ev2] = await readSseEvents(url1, 1);
-    assert.equal(ev2.data.swarm.id, st2.swarm.id, 'same UI server must dynamically switch from Swarm #1 to Swarm #2');
-    await host.invokeCommand('swarm', 'ui stop', { sessionID: 'c-sw2' });
+    const b2 = await host.callRpc('board', { sessionID: 'c-sw2' });
+    assert.equal(b2.swarm.id, st2.swarm.id);
     await host.invokeCommand('swarm', 'stop', { sessionID: 'c-sw2' });
   } finally {
     if (dispose) await dispose();
@@ -888,53 +874,6 @@ test('v0.4.1 CLIENT_TTL_MS multi-window clientId, dynamic startUi, 1MB SSE cap, 
     resetGlobalSymbols();
     repo.cleanup();
     rmTempDir(dataDir);
-  }
-
-  // 1MB SSE backpressure drop test on createUiController
-  const regBp = getRegistry();
-  const bpBefore = regBp.counters.sse_bp_drops;
-  const ctrl = createUiController({
-    getSnapshot: () => ({ swarm: null, workers: [], leases: [], messages: [], headSeq: 0 }),
-  });
-  const handle = await ctrl.start();
-  try {
-    const parsed = new URL(handle.url);
-    const token = decodeURIComponent(parsed.hash.replace(/^#token=/, ''));
-    const port = handle.port;
-    const req = http.request({
-      host: '127.0.0.1',
-      port,
-      method: 'GET',
-      path: '/events',
-      agent: false,
-      headers: {
-        host: `127.0.0.1:${port}`,
-        origin: `http://127.0.0.1:${port}`,
-        'sec-fetch-site': 'same-origin',
-        authorization: `Bearer ${token}`,
-      },
-    });
-    const connected = await new Promise((resolve, reject) => {
-      req.on('response', (res) => {
-        res.pause(); // Stop reading to create TCP backpressure > 1MB
-        resolve(res);
-      });
-      req.on('error', reject);
-      req.end();
-    });
-    assert.equal(ctrl.status().clients, 1);
-    const bigChunk = 'X'.repeat(65_536);
-    for (let i = 0; i < 64 && ctrl.status().clients > 0; i += 1) {
-      handle.publish('board.post', { seq: i + 1, body: bigChunk });
-    }
-    const dropped = await waitUntil(() => ctrl.status().clients === 0, 2000, 15);
-    assert.equal(dropped, true, 'slow SSE client exceeding 1MB writableLength backpressure cap must be dropped');
-    assert.ok(regBp.counters.sse_bp_drops > bpBefore, 'SSE 1MB backpressure drop must increment registry sse_bp_drops');
-    connected.destroy();
-    req.destroy();
-  } finally {
-    await ctrl.stop();
-    resetGlobalSymbols();
   }
 });
 
@@ -1006,12 +945,14 @@ test('v0.4.1 idx_mm_swarm_seq scale prune & gui/init.js multi-window/UI_RE VM co
       Tabs: { Open() {} },
       System: { CopyText() {} },
       App: { HostWindowCount: () => windowCount },
+      Layout: { OpenPanel() {}, TogglePanel() {} },
     };
     const ctx = {
       GetService: (k) => services[k],
       CreateSignal: () => ({ Version: () => 1, Fire() {} }),
       Disposing: { Connect: (fn) => { disposeCb = fn; } },
       AddSlot() {},
+      AddPanel() {},
     };
     const mod = { exports: null };
     const sandbox = {
@@ -1050,21 +991,15 @@ test('v0.4.1 idx_mm_swarm_seq scale prune & gui/init.js multi-window/UI_RE VM co
   const wThrow = bootGuiWindow({ windowCount: 1, throwIsLiveOnDispose: true });
   assert.doesNotThrow(() => wThrow.dispose('quit'));
 
-  // Anchored UI_RE rejects bait URLs and accepts valid 127.0.0.1:<port>/#token=<43c>
+  // Native toast emits "Open Board" action (zero Web UI / URL / #token handling)
   const wToast = bootGuiWindow({ windowCount: 1 });
-  const tok43 = 'A'.repeat(43);
-  wToast.emitRpc({ type: 'rpc.ultraswarm.v1.toast', data: { message: `Bait: https://evil.test/?r=http://127.0.0.1:8080/#token=${tok43}` } });
-  wToast.emitRpc({ type: 'rpc.ultraswarm.v1.toast', data: { message: `Bait2: http://localhost:8080/#token=${tok43}` } });
-  wToast.emitRpc({ type: 'rpc.ultraswarm.v1.toast', data: { message: `Bait3: http://127.0.0.1:999999/#token=${tok43}` } });
-  wToast.emitRpc({ type: 'rpc.ultraswarm.v1.toast', data: { message: `Valid: http://127.0.0.1:4321/#token=${tok43}` } });
-  assert.equal(wToast.toasts.length, 4);
-  assert.equal(wToast.toasts[0].actions, undefined, 'query-embedded URL bait must not render Open UI');
-  assert.equal(wToast.toasts[1].actions, undefined, 'localhost URL bait must not render Open UI');
-  assert.equal(wToast.toasts[2].actions, undefined, 'out-of-range port bait must not render Open UI');
-  assert.ok(wToast.toasts[3].actions?.some((a) => a.label === 'Open UI' && a.openUrl === `http://127.0.0.1:4321/#token=${tok43}`));
+  wToast.emitRpc({ type: 'rpc.ultraswarm.v1.toast', data: { message: 'Swarm alert', sessionID: 's1' } });
+  assert.equal(wToast.toasts.length, 1);
+  assert.ok(wToast.toasts[0].actions?.some((a) => a.label === 'Open Board'));
+  assert.equal(wToast.toasts[0].actions?.some((a) => a.openUrl), false);
 });
 
-test('v0.4.1 Wave 2.5 contracts: 500-msg /events + <15ms UI_JS DOM render, hasActiveSwarm(paused/solo), bT(16), models getBreakers, merge message & tier:variant', { timeout: 30_000 }, async () => {
+test('v0.4.1 Wave 2.5 contracts: 500-msg board RPC, hasActiveSwarm(paused/solo), bT(16), models getBreakers, merge message & tier:variant', { timeout: 30_000 }, async () => {
   // 1. parseModelSpec splits :variant BEFORE tier lookup (prototype-safe)
   const tiers = { fast: 'anthropic/claude-haiku-4-5', smart: 'openai/gpt-5:high' };
   assert.deepEqual(parseModelSpec('fast:low', tiers), { providerID: 'anthropic', id: 'claude-haiku-4-5', variant: 'low' });
@@ -1175,114 +1110,9 @@ test('v0.4.1 Wave 2.5 contracts: 500-msg /events + <15ms UI_JS DOM render, hasAc
     assert.ok(defRead.messages.length <= 100, 'default readBoard must stay <= 100 msgs');
     assert.ok(Buffer.byteLength(JSON.stringify(defRead.messages), 'utf8') <= 17_000, 'default readBoard must keep <= 16KB LLM budget');
 
-    await host.invokeCommand('swarm', 'ui', { sessionID: 'c-w25' });
-    const uiUrl = fs.readFileSync(path.join(dataDir, 'ui-url.txt'), 'utf8').trim();
-    const [snapEv] = await readSseEvents(uiUrl, 1);
-    assert.equal(snapEv.event, 'snapshot');
-    assert.equal(snapEv.data.messages.length, 500, '/swarm ui /events snapshot must deliver all 500 x 280B messages');
+    const boardSnap = await host.callRpc('board', { sessionID: 'c-w25', client: 'gui', clientId: 'gui-w25' });
+    assert.equal(boardSnap.messages.length, 500, 'board RPC must deliver all 500 x 280B messages');
 
-    // 8. UI_JS node:vm DOM render gate for 500 messages + #491 zero-stray-0 barrier regression
-    const makeEl = (tag = 'div', id = '') => {
-      const el = {
-        tagName: String(tag).toUpperCase(),
-        id,
-        className: '',
-        textContent: '',
-        value: '',
-        title: '',
-        tabIndex: -1,
-        open: false,
-        scrollHeight: 0,
-        scrollTop: 0,
-        clientHeight: 100,
-        dataset: {},
-        attrs: {},
-        children: [],
-        listeners: {},
-        classList: {
-          toggle(c, on) {
-            const set = new Set((el.className || '').split(/\s+/).filter(Boolean));
-            if (on) set.add(c); else set.delete(c);
-            el.className = [...set].join(' ');
-          },
-        },
-        setAttribute(k, v) { el.attrs[k] = String(v); },
-        addEventListener(ev, fn) { (el.listeners[ev] ||= []).push(fn); },
-        append(...items) { for (const x of items) el.children.push(x); },
-        replaceChildren(...items) { el.children = [...items]; },
-        remove() {},
-        focus() {},
-        blur() {},
-        click() {},
-        scrollIntoView() {},
-        closest() { return null; },
-        matches() { return false; },
-      };
-      return el;
-    };
-    const byId = new Map();
-    for (const id of ['d', 't', 's', 'e', 'bf', 'g', 'K', 'M', 'zb', 'm-head', 'th', 'b', 'm', 'bx', 'a', 'i', 'v', 'n', 'o', 'k', 'c', 'q', 'f', 'w', 'r', 'h', 'l', 'cs']) {
-      byId.set(id, makeEl('div', id));
-    }
-    byId.get('v').children = [makeEl('button'), makeEl('button'), makeEl('button')];
-    const snapWith1TargetBar = { ...snapEv.data, barriers: [{ waiter: 'coordinator', targets: ['w1'], sinceSeq: 1 }] };
-    const sseFrame = new TextEncoder().encode(`event: snapshot\ndata: ${JSON.stringify(snapWith1TargetBar)}\n\n`);
-    const fEl = byId.get('f');
-    const lEl = byId.get('l');
-    let readStep = 0;
-    let streamResolve = null;
-    const sandbox = {
-      document: {
-        documentElement: makeEl('html'),
-        getElementById: (id) => byId.get(id) || makeEl('div', id),
-        createElement: (tag) => makeEl(tag),
-        addEventListener() {},
-      },
-      location: { hash: '#token=tok', pathname: '/', search: '' },
-      history: { replaceState() {} },
-      localStorage: {},
-      navigator: {},
-      AbortController: globalThis.AbortController,
-      TextDecoder: globalThis.TextDecoder,
-      setTimeout: (fn) => ({ fn }),
-      clearTimeout() {},
-      setInterval: () => 1,
-      clearInterval() {},
-      fetch: async () => ({
-        ok: true,
-        status: 200,
-        body: {
-          getReader: () => ({
-            read: () => {
-              if (readStep === 0) {
-                readStep = 1;
-                return Promise.resolve({ done: false, value: sseFrame });
-              }
-              return new Promise((r) => { streamResolve = () => r({ done: true, value: undefined }); });
-            },
-          }),
-        },
-      }),
-      Date, Math, Number, String, Boolean, Object, Array, Map, Set, RegExp, Promise, JSON,
-    };
-    vm.runInNewContext(UI_JS, sandbox, { filename: 'app.js' });
-    assert.equal(await waitUntil(() => fEl.children.length === 500, 2000, 5), true, 'UI_JS must render all 500 snapshot messages');
-    if (streamResolve) streamResolve();
-
-    // Verify warm 500-msg DOM render latency via #q input re-render (avoids cold cross-realm JIT noise)
-    const qEl = byId.get('q');
-    const tRender0 = performance.now();
-    for (const fn of qEl.listeners.input || []) fn({ target: { value: '' } });
-    const renderMs = performance.now() - tRender0;
-    assert.equal(fEl.children.length, 500);
-    assert.ok(renderMs < 150, `UI_JS warm 500-msg DOM render took ${renderMs.toFixed(2)}ms`);
-
-    // Verify #491 stray-"0" regression: 1-target barrier row must NOT append literal "0" child
-    const walkText = (node) => (typeof node === 'string' || typeof node === 'number' ? [String(node)] : (node?.children || []).flatMap(walkText));
-    const barTokens = walkText(lEl.children[0]);
-    assert.equal(barTokens.includes('0'), false, `1-target barrier row leaked stray "0": ${JSON.stringify(barTokens)}`);
-
-    await host.invokeCommand('swarm', 'ui stop', { sessionID: 'c-w25' });
     await host.invokeCommand('swarm', 'stop --force', { sessionID: 'c-w25' });
     assert.equal(reg.hasActiveSwarm('c-w25'), false, 'hasActiveSwarm must become false after stopSwarm');
   } finally {

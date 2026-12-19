@@ -377,26 +377,19 @@ test('v0.2.0: barriers after_seq, unknown-target reject, cancel-prior, auto-park
     assert.match(budWakes[budWakes.length - 1].text, /budget/i);
     await host.invokeCommand('swarm', 'resume --extend', { sessionID: 'coord-r' });
 
-    // #98 UI headSeq stays true when 100 posts exceed 16 KB
+    // #98 native board RPC headSeq stays true when 100x600B posts exceed 16 KB LLM cap
     const stUi0 = parseRes(await host.invokeTool('swarm', { action: 'status' }, { sessionID: 'coord-r' }), 'stUi0');
     const startHead = stUi0.head;
     const payload = 'P'.repeat(600);
     for (let i = 0; i < 100; i += 1) {
       await host.invokeTool('board_post', { text: `m${i} ${payload}` }, { sessionID: 'coord-r' });
     }
-    await host.invokeCommand('swarm', 'ui', { sessionID: 'coord-r' });
-    const uiTxt = host.calls.synthetic[host.calls.synthetic.length - 1].text;
-    assert.equal(uiTxt.includes('#token='), false, 'headless synthetic must omit raw #token=');
-    assert.match(uiTxt, /http:\/\/127\.0\.0\.1:\d+\//);
-    const uiUrl = fs.readFileSync(path.join(dataDir, 'ui-url.txt'), 'utf8').trim();
-    assert.match(uiUrl, /^http:\/\/127\.0\.0\.1:\d+\/#token=\S+$/);
-    const snap = await readFirstSseSnapshot(uiUrl);
-    assert.equal(snap.stats.headSeq, startHead + 100, 'UI snapshot headSeq must reflect true head when >16KB');
-    assert.equal(snap.messages.length, 100 + startHead, 'UI 256KB snapshot ceiling must deliver all 100x600B messages');
-    assert.equal(snap.messages[snap.messages.length - 1].seq, startHead + 100, 'UI messages must include newest post');
+    const snap = await host.callRpc('board', { sessionID: 'coord-r', client: 'gui', clientId: 'gui-v02' });
+    assert.equal(snap.stats.headSeq, startHead + 100, 'board RPC headSeq must reflect true head when >16KB');
+    assert.equal(snap.messages.length, 100 + startHead, 'board RPC 256KB snapshot ceiling must deliver all 100x600B messages');
+    assert.equal(snap.messages[snap.messages.length - 1].seq, startHead + 100, 'board RPC messages must include newest post');
     const llmRead = parseRes(await host.invokeTool('board_read', { since: 0, limit: 100 }, { sessionID: 'coord-r' }), 'llmRead');
     assert.ok(llmRead.messages.length < 100, 'LLM board_read must still enforce <=16KB cap');
-    await host.invokeCommand('swarm', 'ui stop', { sessionID: 'coord-r' });
   } finally {
     if (dispose) await dispose();
     host.closeAllSubscribers();

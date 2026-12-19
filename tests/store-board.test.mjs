@@ -209,17 +209,18 @@ function openRawSqlite(filename) {
   return new DatabaseSync(filename);
 }
 
-test('store.ts SCHEMA_VERSION=4: v0 fresh, v1->v4 migration preserves active/paused rows & is idempotent, v4 0-write fast reopen, v5/-1 throw', () => {
+test('store.ts SCHEMA_VERSION=5: v0 fresh, v1->v5 migration preserves active/paused rows & .bak.v1, v5 0-write fast reopen, v6/-1 throw', () => {
   const dir = makeTempDir('us-mig-');
   const colNames = (store, table) => store.all(`PRAGMA table_info(${table})`).map((r) => r.name);
   try {
-    // 1. v0 fresh DB creates v3 schema directly
+    // 1. v0 fresh DB creates v5 schema directly
     const freshPath = path.join(dir, 'fresh.db');
     const fresh = openStore(freshPath, { dataDir: dir });
     try {
-      assert.equal(fresh.get('PRAGMA user_version').user_version, 4);
+      assert.equal(fresh.get('PRAGMA user_version').user_version, 5);
       assert.ok(colNames(fresh, 'swarms').includes('coord_read_seq'));
-      for (const c of ['merged_at', 'merged_commit', 'merged_branch_sha']) {
+      assert.ok(colNames(fresh, 'swarms').includes('plan_json'));
+      for (const c of ['merged_at', 'merged_commit', 'merged_branch_sha', 'deps_json']) {
         assert.ok(colNames(fresh, 'workers').includes(c), `fresh workers missing ${c}`);
       }
       assert.ok(colNames(fresh, 'barriers').includes('after_seq'));
@@ -277,8 +278,9 @@ test('store.ts SCHEMA_VERSION=4: v0 fresh, v1->v4 migration preserves active/pau
     const migrated = openStore(v1Path, { dataDir: dir });
     const migMs = performance.now() - tMig;
     try {
-      assert.equal(migrated.get('PRAGMA user_version').user_version, 4);
-      assert.ok(migMs <= MIG_BUDGET_MS, `v1->v4 migration took ${migMs.toFixed(2)}ms (budget ${MIG_BUDGET_MS}ms)`);
+      assert.equal(migrated.get('PRAGMA user_version').user_version, 5);
+      assert.ok(fs.existsSync(`${v1Path}.bak.v1`), 'v1->v5 migration must write .bak.v1 backup');
+      assert.ok(migMs <= MIG_BUDGET_MS, `v1->v5 migration took ${migMs.toFixed(2)}ms (budget ${MIG_BUDGET_MS}ms)`);
       const act = migrated.get('SELECT id, status, seq_head, coord_read_seq FROM swarms WHERE id = ?', 'sw-act');
       const pau = migrated.get('SELECT id, status, budget_warned, coord_read_seq FROM swarms WHERE id = ?', 'sw-pau');
       assert.deepEqual(act, { id: 'sw-act', status: 'active', seq_head: 3, coord_read_seq: 0 });
@@ -323,7 +325,7 @@ test('store.ts SCHEMA_VERSION=4: v0 fresh, v1->v4 migration preserves active/pau
     }
     const warmAvg = warmSamples.reduce((a, b) => a + b, 0) / warmSamples.length;
     const WARM_MIG_BUDGET_MS = process.env.CI || process.platform === 'win32' ? 250 : 100;
-    assert.ok(warmAvg <= WARM_MIG_BUDGET_MS, `warm v1->v4 migration avg ${warmAvg.toFixed(2)}ms too slow (budget ${WARM_MIG_BUDGET_MS}ms)`);
+    assert.ok(warmAvg <= WARM_MIG_BUDGET_MS, `warm v1->v5 migration avg ${warmAvg.toFixed(2)}ms too slow (budget ${WARM_MIG_BUDGET_MS}ms)`);
 
     // 4. Idempotent partial v1->v2 (some v2 columns already present, user_version still 1)
     const partialPath = path.join(dir, 'partial.db');
@@ -338,19 +340,20 @@ test('store.ts SCHEMA_VERSION=4: v0 fresh, v1->v4 migration preserves active/pau
     }
     const partial = openStore(partialPath, { dataDir: dir });
     try {
-      assert.equal(partial.get('PRAGMA user_version').user_version, 4);
-      for (const c of ['merged_at', 'merged_commit', 'merged_branch_sha']) {
+      assert.equal(partial.get('PRAGMA user_version').user_version, 5);
+      for (const c of ['merged_at', 'merged_commit', 'merged_branch_sha', 'deps_json']) {
         assert.ok(colNames(partial, 'workers').includes(c));
       }
       assert.ok(colNames(partial, 'swarms').includes('coord_read_seq'));
+      assert.ok(colNames(partial, 'swarms').includes('plan_json'));
       assert.ok(colNames(partial, 'barriers').includes('after_seq'));
       assert.ok(colNames(partial, 'checkpoints').includes('state_json'));
     } finally {
       partial.forceClose();
     }
 
-    // 5. v5 and v-1 (out of range) throw fail-closed
-    for (const badVer of [5, -1]) {
+    // 5. v6 and v-1 (out of range) throw fail-closed
+    for (const badVer of [6, -1]) {
       const badPath = path.join(dir, `bad-${badVer}.db`);
       const rawB = openRawSqlite(badPath);
       try {

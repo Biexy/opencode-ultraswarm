@@ -1,9 +1,10 @@
 id = "opencode-ultraswarm"
 name = "UltraSwarm"
-version = "0.4.1"
+version = "0.5.0"
 contract = "1.15"
-description = "Swarm status sidebar and native zero-LLM toasts for opencode-ultraswarm."
+description = "Swarm sidebar, native OpenCode Desktop right-pane board cockpit, and zero-LLM controls for opencode-ultraswarm."
 entry = "init.js"
 capabilities = ["server-write"]
+stores = [{ name = "ui", scope = "global" }]
 homepage = "https://github.com/Biexy/opencode-ultraswarm"
 license = "MIT"

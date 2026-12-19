@@ -7,7 +7,8 @@ export const V2_EVENT_TYPES = [
 ] as const
 
 export type SwarmStatus = "active" | "paused" | "stopped"
-export type WorkerState = "working" | "waiting" | "paused" | "stopped" | "killed"
+export type WorkerState = "queued" | "working" | "waiting" | "paused" | "stopped" | "killed"
+export type DerivedThreadStatus = "pending" | "active" | "blocked" | "unmerged" | "done"
 export type PauseReason =
   | "manual" | "budget" | "billing_exhausted" | "rate_limited" | "network_offline"
   | "restarted" | "interrupted" | "max_turns" | "halted" | "deleted" | "coordinator_failed"
@@ -23,7 +24,7 @@ export type DiagCode =
   | "PREMERGE_CKPT_FAIL" | "ALL_MODELS_EXHAUSTED" | "MODEL_HOP_OK" | "MODEL_HOP_FAIL"
   | "NETWORK_OFFLINE" | "NETWORK_RECOVERED" | "RPC_DROP" | "RPC_REG_FAIL"
   | "SEND_ERR" | "PRUNE_ERR" | "PUMP_ERR" | "CKPT_ERR" | "SALVAGE_OK" | "SALVAGE_FAIL"
-  | "SSE_BP_DROP" | "GIT_ERR" | "UI_URL_WRITE_ERR" | "SPOOL_CORRUPT"
+  | "SSE_BP_DROP" | "GIT_ERR" | "SPOOL_CORRUPT"
   | "WATCHDOG_ERR" | "ORPHAN_WT_DIRTY" | "POLICY_DENY" | "POLICY_HALT"
   | "BUSY_EXPIRED" | "CLOCK_SHIFT" | "STALL_DETECTED"
 
@@ -60,18 +61,27 @@ export interface DoctorReport {
   counters: DoctorCounters
   last_errors: DiagEntry[]
 }
+export interface PlanThread { id: string; title: string; goal?: string; tasks: string[] }
+export interface SwarmPlan { goal?: { title: string; line?: string }; threads: PlanThread[] }
+export interface DerivedThreadView { id: string; title: string; status: DerivedThreadStatus; done: number; total: number; workers: string[] }
+export interface RecipeWorkerSpec {
+  name: string; role?: string; workspace?: WorkspaceMode; leases?: string[]; readOnly?: boolean
+  dependsOn?: string[]; brief: string; tier?: string; model?: string
+}
+export interface RecipeSpec { name: string; description: string; title?: string; workers: RecipeWorkerSpec[] }
 export interface SwarmRecord {
   id: string; title: string; repoRoot: string; coordinatorSessionId: string; status: SwarmStatus; createdAt: number; updatedAt: number
   maxMinutes: number; maxTokens: number; maxCostUsd: number | null; tokensUsed: number; turnsUsed: number; costUsd: number; budgetWarned: boolean; spawnsThisTurn: number; coordReadSeq?: number
   pauseReason?: PauseReasonValue | null; pausedAt?: number | null
   budgetPct?: number; clockPaused?: boolean; postStop?: boolean; endedAt?: number | null; endedReason?: string | null; settledCount?: number; baseRef?: string | null
+  plan?: SwarmPlan | null
 }
 export interface WorkerRecord {
   swarmId: string; name: string; sessionId: string; agent: string; model: string | null; variant: string | null; workspace: WorkspaceMode
   worktreePath: string | null; branch: string | null; baseRef: string | null; state: WorkerState; readOnly?: boolean; waitSince: number; mentionsOnly: boolean
   dirty: boolean; lastReadSeq: number; lastActivityAt: number; nudgeCount: number; turnsUsed: number; fallbackIndex: number; createdAt: number; updatedAt: number
   mergedAt?: number | null; mergedCommit?: string | null; mergedBranchSha?: string | null; pauseReason?: PauseReasonValue | null
-  salvageRef?: string | null; salvage?: SalvageInfo | null
+  salvageRef?: string | null; salvage?: SalvageInfo | null; deps?: string[]; adoptFrom?: string | null
 }
 export interface MessageRecord { swarmId: string; seq: number; ts: number; sender: string; kind: MessageKind; mentions: string[]; replyTo: number | null; body: string; spoolPath: string | null; sha256: string | null }
 export interface LeaseRecord { swarmId: string; path: string; worker: string; mode: LeaseMode; workspace: WorkspaceMode; grantedAt: number; expiresAt: number }
@@ -80,7 +90,8 @@ export interface CheckpointRecord { id: string; swarmId: string; label: string |
 export interface SwarmBudgetConfig { max_minutes: number; max_tokens: number; max_cost_usd?: number }
 export interface SwarmConfig {
   data_dir: string; max_concurrent: number; max_total: number; max_turns_per_worker: number; default_workspace: WorkspaceMode
-  lease_ttl_ms: number; stall_nudge_ms: number; ui_idle_ttl_ms: number; budget: SwarmBudgetConfig; tiers: Record<string, string>; fallback_models: string[]; redact_patterns: string[]
+  lease_ttl_ms: number; stall_nudge_ms: number; budget: SwarmBudgetConfig; tiers: Record<string, string>; fallback_models: string[]; redact_patterns: string[]
+  worktree_link_paths?: string[]
 }
 export interface SpawnPolicyRequest { callerSessionId: string; rootSessionId: string; swarmId: string; worker: string; agent: string; workspace: WorkspaceMode; activeCount: number }
 export interface SpawnNotifyInfo { parentSessionId: string; childSessionId: string; swarmId: string; worker: string; agent: string; worktreePath?: string | null }
@@ -107,15 +118,9 @@ export interface UiSnapshotInput {
   swarm: SwarmRecord | null; workers: readonly WorkerRecord[]; leases: readonly LeaseRecord[]; messages: readonly MessageRecord[]; headSeq?: number; now?: number
   barriers?: readonly UiBarrier[]; unmerged?: number; diffStats?: Readonly<Record<string, WorkerDiffStat>>
   clockPaused?: boolean; postStop?: boolean; endedAt?: number | null; endedReason?: string | null; settledCount?: number; salvageRef?: string | null; baseRef?: string | null
+  planView?: DerivedThreadView[]; queuedCount?: number
 }
 export interface UiSnapshot extends Omit<UiSnapshotInput, "now" | "headSeq"> { stats: UiStats }
-export interface UiStatus { running: boolean; url: string | null; port: number | null; clients: number }
-export interface UiOptions {
-  getSnapshot: () => UiSnapshot | UiSnapshotInput | Promise<UiSnapshot | UiSnapshotInput>
-  idleTtlMs?: number; maxClients?: number; maxBodyBytes?: number; keepaliveMs?: number; token?: string; onIdleStop?: () => void
-}
-export interface UiHandle { url: string; port: number; close: () => Promise<void>; publish: (event: string, data: unknown) => void }
-export interface UiController { start: () => Promise<UiHandle>; stop: () => Promise<void>; publish: (event: string, data: unknown) => void; status: () => UiStatus; getHandle: () => UiHandle | null }
 export interface V2Registration { dispose(): Promise<void> | void }
 export interface V2ToolResult { content: string; metadata?: Record<string, unknown> }
 export interface V2ToolContext { readonly sessionID: string; readonly messageID?: string; readonly agent?: string; readonly id?: string; readonly signal?: AbortSignal; readonly abort?: AbortSignal }
@@ -130,7 +135,11 @@ export interface V2Context {
     transform?: (cb: (draft: { add?: (def: V2ToolDefinition) => void; update?: (id: string, fn: (def: V2ToolDefinition) => void) => void }) => void | Promise<void>) => Promise<V2Registration>
     hook?: (name: "execute.before" | "execute.after", cb: (event: Record<string, unknown>) => Promise<void> | void) => Promise<V2Registration>
   }
-  readonly command?: { transform?: (cb: (draft: { add?: (def: { name: string; description?: string; execute: (input: { sessionID?: string; prompt?: { text?: string }; delivery?: string }) => Promise<void> }) => void }) => void | Promise<void>) => Promise<V2Registration> }
+  readonly command?: {
+    transform?: (cb: (draft: {
+      add?: (def: { name: string; description?: string; execute: (input: { sessionID?: string; prompt?: { text?: string }; delivery?: string }) => Promise<void> }) => void
+    }) => void | Promise<void>) => Promise<V2Registration>
+  }
   readonly session?: {
     hook?: (name: "context" | "compaction" | "prompt" | "retry", cb: (event: Record<string, unknown>) => Promise<void> | void) => Promise<V2Registration>
     create?: (input: Record<string, unknown>) => Promise<unknown>; update?: (input: Record<string, unknown>) => Promise<unknown>
@@ -142,5 +151,7 @@ export interface V2Context {
     switchModel?: (input: { sessionID: string; model: ModelRef }) => Promise<unknown>; switchAgent?: (input: { sessionID: string; agent: string }) => Promise<unknown>
   }
   readonly event?: { subscribe?: (options?: { types?: readonly string[] }) => AsyncIterable<Record<string, unknown>> }
-  readonly rpc?: { register?: (def: unknown, handlers: Record<string, (input: any, ctx?: any) => Promise<unknown>>) => Promise<{ dispose?: () => Promise<void> | void; events?: { emit?: (name: string, payload: unknown) => Promise<void> | void } }> }
+  readonly rpc?: {
+    register?: (def: unknown, handlers: Record<string, (input: any, ctx?: any) => Promise<unknown>>) => Promise<{ dispose?: () => Promise<void> | void; events?: { emit?: (name: string, payload: unknown) => Promise<void> | void } }>
+  }
 }

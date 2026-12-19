@@ -66,7 +66,7 @@ jobs:
             const raw = JSON.parse(process.argv[1]);
             const entry = Array.isArray(raw) ? raw[0] : Object.values(raw)[0];
             const files = (entry?.files || []).map((f) => f.path).sort();
-            const expected = ["LICENSE", "README.md", "dist/index.js", "dist/tui.js", "dist/ui.js", "gui/init.js", "gui/plugin.toml", "package.json"];
+            const expected = ["LICENSE", "README.md", "dist/index.js", "dist/tui.js", "docs/PLAYBOOK.md", "gui/init.js", "gui/plugin.toml", "package.json"];
             if (files.length !== 8 || JSON.stringify(files) !== JSON.stringify(expected)) {
               throw new Error(`Unexpected npm pack file list: ${JSON.stringify(files)}`);
             }

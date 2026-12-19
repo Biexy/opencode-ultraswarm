@@ -36,15 +36,16 @@ test('types constants satisfy Wave-0 / #76 invariants', () => {
   assert.equal(V2_EVENT_TYPES.includes('session.error'), false, 'must omit unknown session.error event');
 });
 
-test('config defaults, 12-key cap, clamps, unknown-key rejection, and layered loadConfig', () => {
+test('config defaults, 11-key cap, legacy ui_idle_ttl_ms ignore, clamps, unknown-key rejection, and layered loadConfig', () => {
   const prevEnv = process.env.ULTRASWARM_DATA_DIR;
   const repoDir = makeTempDir('us-cfg-repo-');
   const customData = makeTempDir('us-cfg-data-');
   try {
     delete process.env.ULTRASWARM_DATA_DIR;
     const def = defaultConfig();
-    assert.equal(Object.keys(def).length, 12);
-    assert.equal(def.max_concurrent, 3, 'default max_concurrent must be 3 for bigboy-leash headroom');
+    assert.equal(Object.keys(def).length, 11);
+    assert.equal(def.max_concurrent, 8, 'v0.5.0 default max_concurrent must be 8');
+    assert.equal(def.max_total, 64, 'v0.5.0 default max_total must be 64');
     assert.equal(def.default_workspace, 'inherit');
     assert.equal(expandHome('~'), os.homedir());
     assert.equal(expandHome('~/sub'), path.join(os.homedir(), 'sub'));
@@ -52,11 +53,11 @@ test('config defaults, 12-key cap, clamps, unknown-key rejection, and layered lo
     process.env.ULTRASWARM_DATA_DIR = customData;
     assert.equal(defaultDataDir(), path.resolve(customData));
 
-    // Rejects unknown keys, permits $schema
+    // Rejects unknown keys, permits $schema & silently ignores deprecated ui_idle_ttl_ms
     assert.throws(() => normalizeConfig({ bogus_key: 1 }), /Unknown config key/);
-    const withSchema = normalizeConfig({ $schema: 'https://example.test/schema.json', max_concurrent: 99, max_total: 0, fallback_models: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'] });
-    assert.equal(withSchema.max_concurrent, 8);
-    assert.equal(withSchema.max_total, 8, 'max_total must floor at clamped max_concurrent');
+    const withSchema = normalizeConfig({ $schema: 'https://example.test/schema.json', ui_idle_ttl_ms: 60_000, max_concurrent: 99, max_total: 0, fallback_models: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'] });
+    assert.equal(withSchema.max_concurrent, 32);
+    assert.equal(withSchema.max_total, 32, 'max_total must floor at clamped max_concurrent');
     assert.equal(normalizeConfig({ max_concurrent: 0, max_total: 0 }).max_total, 1);
     assert.deepEqual(withSchema.fallback_models, ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
 

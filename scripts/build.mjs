@@ -6,20 +6,16 @@ import { fileURLToPath } from "node:url"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const SRC_DIR = path.join(ROOT, "src")
-const UI_SRC_DIR = path.join(ROOT, "scripts", "ui-src")
-const UI_ASSETS_FILE = path.join(SRC_DIR, "ui-assets.ts")
 const GUI_INIT_FILE = path.join(ROOT, "gui", "init.js")
+const PLAYBOOK_FILE = path.join(ROOT, "docs", "PLAYBOOK.md")
 const DIST_DIR = path.join(ROOT, "dist")
 const OUT_INDEX = path.join(DIST_DIR, "index.js")
-const OUT_UI = path.join(DIST_DIR, "ui.js")
 const OUT_TUI = path.join(DIST_DIR, "tui.js")
 
 const MAX_INDEX_BYTES = 183_300
-const TARGET_V041_INDEX_BYTES = 168_000
-const MAX_UI_BYTES = 24_576
-const MAX_UI_LEGACY_BYTES = 26_624
+const TARGET_V050_INDEX_BYTES = 180_000
 const MAX_TUI_BYTES = 12_288
-const MAX_SRC_NON_WS_BYTES = 232_500
+const MAX_SRC_NON_WS_BYTES = 248_000
 
 const BUN_BIN = process.platform === "win32" ? "bun.exe" : "bun"
 const TSC_BIN = process.platform === "win32" ? "tsc.cmd" : "tsc"
@@ -63,69 +59,6 @@ function runBun(args, label) {
   return res.stdout || ""
 }
 
-function hasUiSrc() {
-  return (
-    fs.existsSync(path.join(UI_SRC_DIR, "index.html")) &&
-    fs.existsSync(path.join(UI_SRC_DIR, "app.css")) &&
-    fs.existsSync(path.join(UI_SRC_DIR, "app.js"))
-  )
-}
-
-function trimHtml(raw) {
-  return raw
-    .replace(/\r\n?/g, "\n")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/>\s+</g, "><")
-    .replace(/\s*\n\s*/g, " ")
-    .trim()
-}
-
-function compileUiAssetsSource() {
-  const htmlPath = path.join(UI_SRC_DIR, "index.html")
-  const cssPath = path.join(UI_SRC_DIR, "app.css")
-  const jsPath = path.join(UI_SRC_DIR, "app.js")
-  for (const p of [htmlPath, cssPath, jsPath]) {
-    assertLfOnly(fs.readFileSync(p), path.relative(ROOT, p))
-  }
-  const html = trimHtml(fs.readFileSync(htmlPath, "utf8"))
-  const css = runBun(["build", cssPath, "--minify"], "ui-src app.css").replace(/\r\n?/g, "\n").trim()
-  const js = runBun(["build", jsPath, "--target=browser", "--format=iife", "--minify"], "ui-src app.js")
-    .replace(/\r\n?/g, "\n")
-    .trim()
-  const lines = [
-    "// Generated from scripts/ui-src/{index.html,app.css,app.js} by scripts/build.mjs",
-    `export const UI_HTML = ${JSON.stringify(html)};`,
-    `export const UI_CSS = ${JSON.stringify(css)};`,
-    `export const UI_JS = ${JSON.stringify(js)};`,
-    'export const UI_ASSETS: Record<string, { type: string; body: string }> = { "/": { type: "text/html; charset=utf-8", body: UI_HTML }, "/app.css": { type: "text/css; charset=utf-8", body: UI_CSS }, "/app.js": { type: "text/javascript; charset=utf-8", body: UI_JS } };',
-    'export const UI_ASSETS_BYTES = /* @__PURE__ */ (() => Object.values(UI_ASSETS).reduce((n, a) => n + Buffer.byteLength(a.body, "utf8"), 0))();',
-    "",
-  ]
-  return lines.join("\n")
-}
-
-function syncUiAssets(verifyOnly) {
-  if (!hasUiSrc()) return false
-  const generated = compileUiAssetsSource()
-  if (verifyOnly) {
-    if (!fs.existsSync(UI_ASSETS_FILE)) {
-      throw new Error("src/ui-assets.ts is missing; run npm run build to generate it from scripts/ui-src/")
-    }
-    const current = fs.readFileSync(UI_ASSETS_FILE, "utf8")
-    if (current !== generated) {
-      throw new Error("src/ui-assets.ts drifted from scripts/ui-src/; run npm run build")
-    }
-    console.log(`check: src/ui-assets.ts matches scripts/ui-src/ (${Buffer.byteLength(generated, "utf8")} bytes) OK`)
-    return true
-  }
-  const prev = fs.existsSync(UI_ASSETS_FILE) ? fs.readFileSync(UI_ASSETS_FILE, "utf8") : null
-  if (prev !== generated) {
-    fs.writeFileSync(UI_ASSETS_FILE, generated, "utf8")
-  }
-  console.log(`build: src/ui-assets.ts (${Buffer.byteLength(generated, "utf8")} bytes from scripts/ui-src/) OK`)
-  return true
-}
-
 function checkGuiInit() {
   if (!fs.existsSync(GUI_INIT_FILE)) return
   assertLfOnly(fs.readFileSync(GUI_INIT_FILE), "gui/init.js")
@@ -141,15 +74,25 @@ function checkGuiInit() {
   console.log("check: gui/init.js syntax OK")
 }
 
+function checkPlaybook() {
+  if (!fs.existsSync(PLAYBOOK_FILE)) {
+    throw new Error("docs/PLAYBOOK.md is missing")
+  }
+  const buf = fs.readFileSync(PLAYBOOK_FILE)
+  assertLfOnly(buf, "docs/PLAYBOOK.md")
+  if (buf.toString("utf8").trim().length === 0) {
+    throw new Error("docs/PLAYBOOK.md is empty")
+  }
+  console.log(`check: docs/PLAYBOOK.md (${buf.length} bytes, LF-only, 0 BOM) OK`)
+}
+
 function checkSrcHygiene(files) {
   let coreNonWs = 0
   for (const file of files) {
     const rel = path.relative(ROOT, file)
     const raw = fs.readFileSync(file)
     assertLfOnly(raw, rel)
-    if (path.basename(file) !== "ui-assets.ts") {
-      coreNonWs += Buffer.byteLength(raw.toString("utf8").replace(/\s+/g, ""), "utf8")
-    }
+    coreNonWs += Buffer.byteLength(raw.toString("utf8").replace(/\s+/g, ""), "utf8")
   }
   if (coreNonWs > MAX_SRC_NON_WS_BYTES) {
     throw new Error(`core src/*.ts non-ws ${coreNonWs}B exceeds ${MAX_SRC_NON_WS_BYTES}B budget`)
@@ -158,8 +101,8 @@ function checkSrcHygiene(files) {
 }
 
 function runCheck() {
-  syncUiAssets(true)
   checkGuiInit()
+  checkPlaybook()
   const files = listTsFiles(SRC_DIR)
   const coreNonWs = checkSrcHygiene(files)
   const tsc = spawnSync(TSC_BIN, ["--noEmit", "-p", path.join(ROOT, "tsconfig.json")], {
@@ -220,7 +163,6 @@ function buildIndex() {
       "--format=esm",
       "--minify-whitespace",
       "--minify-syntax",
-      "--external=./ui.js",
       "--external=bun:sqlite",
       "--external=node:sqlite",
       "--external=node:*",
@@ -232,39 +174,11 @@ function buildIndex() {
   if (buf.length > MAX_INDEX_BYTES) {
     throw new Error(`dist/index.js exceeds budget: ${buf.length} > ${MAX_INDEX_BYTES} bytes`)
   }
-  const externalized = buf.toString("utf8").includes("./ui.js")
-  const note = externalized
-    ? `v0.4.1 target <= ${TARGET_V041_INDEX_BYTES}B, ./ui.js externalized${buf.length > TARGET_V041_INDEX_BYTES ? " (OVER TARGET)" : ""}`
-    : `v0.4.1 target <= ${TARGET_V041_INDEX_BYTES}B once ./ui.js dynamic import lands`
-  console.log(`build: dist/index.js (${buf.length} bytes / ${MAX_INDEX_BYTES} hard cap; ${note}) OK`)
-}
-
-function buildUi() {
-  fs.mkdirSync(DIST_DIR, { recursive: true })
-  runBun(
-    [
-      "build",
-      path.join(SRC_DIR, "ui.ts"),
-      "--outfile",
-      OUT_UI,
-      "--target=node",
-      "--format=esm",
-      "--minify-whitespace",
-      "--minify-syntax",
-      "--external=bun:sqlite",
-      "--external=node:sqlite",
-      "--external=node:*",
-    ],
-    "dist/ui.js",
-  )
-  const buf = fs.readFileSync(OUT_UI)
-  assertNoBom(buf, "dist/ui.js")
-  const cap = hasUiSrc() ? MAX_UI_BYTES : MAX_UI_LEGACY_BYTES
-  if (buf.length === 0 || buf.length > cap) {
-    throw new Error(`dist/ui.js exceeds budget: ${buf.length} > ${cap} bytes`)
-  }
-  const suffix = hasUiSrc() ? `${MAX_UI_BYTES} budget` : `${MAX_UI_BYTES} target; legacy ui-assets cap ${MAX_UI_LEGACY_BYTES}`
-  console.log(`build: dist/ui.js (${buf.length} bytes / ${suffix}) OK`)
+  const txt = buf.toString("utf8")
+  if (txt.includes("node:http")) throw new Error("dist/index.js must not import or reference node:http")
+  if (txt.includes("./ui.js")) throw new Error("dist/index.js must not reference ./ui.js")
+  const note = `v0.5.0 target <= 180,000 B${buf.length > TARGET_V050_INDEX_BYTES ? " (OVER TARGET)" : ""}`
+  console.log(`build: dist/index.js (${buf.length} bytes / ${MAX_INDEX_BYTES} hard cap; ${note}; 0 node:http, 0 ./ui.js) OK`)
 }
 
 function buildTui() {
@@ -300,9 +214,7 @@ function runBuild() {
     buildTui()
     return
   }
-  syncUiAssets(false)
   buildIndex()
-  buildUi()
   buildTui()
 }
 
