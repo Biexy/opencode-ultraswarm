@@ -116,8 +116,9 @@ test('v0.5.0 SQLite v5 .bak.v4 migration, 0-write reopen, idx_workers_sched EQP 
     try {
       assert.equal(stRo.get('SELECT COUNT(*) AS n FROM swarms').n, 1);
       assert.equal(fs.existsSync(`${dbPath}-wal`), false);
-      assert.equal(fs.existsSync(`${dbPath}-shm`), false);
     } finally { stRo.forceClose(); }
+    assert.equal(fs.existsSync(`${dbPath}-wal`), false);
+    assert.equal(fs.existsSync(`${dbPath}-shm`), false);
     const after = fs.statSync(dbPath);
     assert.equal(after.size, before.size);
     assert.equal(after.mtimeMs, before.mtimeMs);

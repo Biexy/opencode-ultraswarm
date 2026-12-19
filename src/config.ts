@@ -5,7 +5,7 @@ import { isDisallowedMergePath as badM, isUncOrDevicePath as iU, unwrapWinVerbat
 import type { SwarmConfig } from "./types.ts"
 
 type S = string; type N = number; type R = Record<S, unknown>
-const pR = path.resolve, pJ = path.join, H = os.homedir, E = process.env, fin = Number.isFinite, LP = "worktree_link_paths", OC = "opencode"
+const pR = path.resolve, pJ = path.join, H = () => (process.platform === "win32" ? ts(E.USERPROFILE) || ts(E.HOME) : ts(E.HOME)) || os.homedir(), E = process.env, fin = Number.isFinite, LP = "worktree_link_paths", OC = "opencode"
 const io = (v: unknown): v is R => !!v && typeof v === "object" && !Array.isArray(v)
 const ts = (v: unknown) => (typeof v === "string" ? v.trim() : "")
 const pn = (v: unknown) => (typeof v === "number" && fin(v) && v > 0 ? v : undefined)

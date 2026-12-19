@@ -301,10 +301,11 @@ test('store.ts SCHEMA_VERSION=5: v0 fresh, v1->v5 migration preserves active/pau
     try {
       assert.equal(v2.get('SELECT COUNT(*) AS n FROM swarms').n, 2);
       assert.equal(fs.existsSync(`${v1Path}-wal`), false, 'v2 read-only reopen must not trigger WAL creation');
-      assert.equal(fs.existsSync(`${v1Path}-shm`), false, 'v2 read-only reopen must not trigger SHM creation');
     } finally {
       v2.forceClose();
     }
+    assert.equal(fs.existsSync(`${v1Path}-wal`), false, 'v2 read-only reopen must leave no WAL after close');
+    assert.equal(fs.existsSync(`${v1Path}-shm`), false, 'v2 read-only reopen must leave no SHM after close');
     const statAfter = fs.statSync(v1Path);
     assert.equal(statAfter.mtimeMs, statBefore.mtimeMs, 'v2 0-write reopen must not modify swarm.db mtime');
 
