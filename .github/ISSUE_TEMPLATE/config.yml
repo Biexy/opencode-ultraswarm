@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Coordination Playbook
+    url: https://github.com/Biexy/opencode-ultraswarm/blob/main/docs/PLAYBOOK.md
+    about: Multi-agent waves, barriers, worktrees, recipes, recovery, and troubleshooting.
+  - name: Security Advisories
+    url: https://github.com/Biexy/opencode-ultraswarm/security/advisories/new
+    about: Report security vulnerabilities privately instead of opening a public issue.

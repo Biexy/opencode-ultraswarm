@@ -1,0 +1,23 @@
+name: Feature request
+description: Propose a CLI command, tool parameter, Desktop/TUI workflow, or coordination feature.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What workflow or limitation are you running into?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed UX / CLI / tool design
+      description: Describe the expected command flags, tool schema, or Desktop/TUI behavior (keeping bundle size and zero-dependency goals in mind).
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds, existing commands, or recipes you tried.

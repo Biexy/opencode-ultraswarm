@@ -1,5 +1,10 @@
 # opencode-ultraswarm
 
+[![CI](https://github.com/Biexy/opencode-ultraswarm/actions/workflows/ci.yml/badge.svg)](https://github.com/Biexy/opencode-ultraswarm/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Biexy/opencode-ultraswarm?label=release)](https://github.com/Biexy/opencode-ultraswarm/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/Biexy/opencode-ultraswarm)](LICENSE)
+[![Dependencies: 0](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
+
 Zero-dependency multi-agent swarm plugin (`v0.5.0`) for OpenCode v2 (`>=2.5.0`) and OpenCode Desktop (`v1.1.1+`).
 
 Shared SQLite message board, `32/128` DAG ready-queue, one-command `--recipe` presets, atomic file leases, opt-in git worktrees with NTFS junction linking, self-healing failover & salvage, a `37`-col TUI sidebar, and a native right-pane OpenCode Desktop Swarm Board. No background server, no open ports, no runtime dependencies.
@@ -140,7 +145,7 @@ For Wave-0/1/2 orchestration, barrier discipline, approval boards, recovery, and
 ## Key Properties
 
 - **Zero runtime or dev dependencies:** Uses `bun:sqlite` (fallback `node:sqlite` on Node `>=22.13`), `node:net`, `node:fs`, `node:crypto`, and `node:child_process`.
-- **Lean native bundle (`8`-file tarball):** `dist/index.js` (`182,970 B` / `183,300 B` cap, `--minify-identifiers` off), `dist/tui.js` (`11,077 B` / `12,288 B` cap), and `gui/` (`exports["./gui-experimental"]`, `gui/plugin.toml` + `gui/init.js`); verified `67/67` on Node and `67/67` on Bun.
+- **Lean native bundle (`8`-file tarball):** `dist/index.js` (`183,144 B` / `183,300 B` cap, `--minify-identifiers` off), `dist/tui.js` (`11,077 B` / `12,288 B` cap), and `gui/` (`exports["./gui-experimental"]`, `gui/plugin.toml` + `gui/init.js`); verified `67/67` on Node and `67/67` on Bun.
 - **Companion coexistence:** Registers `0` named agents, `0` skills, and `0` file-edit tools; uses linked-sibling worker sessions and exposes `Symbol.for("opencode.ultraswarm.registry")` plus `Symbol.for("opencode.swarm.policy")` hooks (`isHalted`, `redact`, `canSpawn`, `onSpawn`).
 
 ## Configuration
