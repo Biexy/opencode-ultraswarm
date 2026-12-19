@@ -112,13 +112,17 @@ test('v0.5.0 SQLite v5 .bak.v4 migration, 0-write reopen, idx_workers_sched EQP 
 
     // 0-write v5 reopen preserves mtime and size, leaves 0 -wal/-shm
     const before = fs.statSync(dbPath);
+    const shmBefore = fs.existsSync(`${dbPath}-shm`);
+    const isDarwinBun = process.platform === 'darwin' && Boolean(process.versions.bun);
+    if (!isDarwinBun) assert.equal(shmBefore, false);
     const stRo = openStore(dbPath, { dataDir: dir });
     try {
       assert.equal(stRo.get('SELECT COUNT(*) AS n FROM swarms').n, 1);
+      assert.equal(stRo.get('PRAGMA journal_mode').journal_mode, 'delete');
       assert.equal(fs.existsSync(`${dbPath}-wal`), false);
     } finally { stRo.forceClose(); }
     assert.equal(fs.existsSync(`${dbPath}-wal`), false);
-    assert.equal(fs.existsSync(`${dbPath}-shm`), false);
+    if (!isDarwinBun || !shmBefore) assert.equal(fs.existsSync(`${dbPath}-shm`), false);
     const after = fs.statSync(dbPath);
     assert.equal(after.size, before.size);
     assert.equal(after.mtimeMs, before.mtimeMs);

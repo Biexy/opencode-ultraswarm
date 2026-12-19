@@ -297,16 +297,21 @@ test('store.ts SCHEMA_VERSION=5: v0 fresh, v1->v5 migration preserves active/pau
 
     // 3. v2 0-write fast reopen: no -wal created on read-only open+select+close
     const statBefore = fs.statSync(v1Path);
+    const shmBefore = fs.existsSync(`${v1Path}-shm`);
+    const isDarwinBun = process.platform === 'darwin' && Boolean(process.versions.bun);
+    if (!isDarwinBun) assert.equal(shmBefore, false, 'stopped v5 close must leave no SHM on standard SQLite');
     const v2 = openStore(v1Path, { dataDir: dir });
     try {
       assert.equal(v2.get('SELECT COUNT(*) AS n FROM swarms').n, 2);
+      assert.equal(v2.get('PRAGMA journal_mode').journal_mode, 'delete', 'stopped swarm DB must reopen in DELETE mode');
       assert.equal(fs.existsSync(`${v1Path}-wal`), false, 'v2 read-only reopen must not trigger WAL creation');
     } finally {
       v2.forceClose();
     }
     assert.equal(fs.existsSync(`${v1Path}-wal`), false, 'v2 read-only reopen must leave no WAL after close');
-    assert.equal(fs.existsSync(`${v1Path}-shm`), false, 'v2 read-only reopen must leave no SHM after close');
+    if (!isDarwinBun || !shmBefore) assert.equal(fs.existsSync(`${v1Path}-shm`), false, 'v2 read-only reopen must leave no SHM after close');
     const statAfter = fs.statSync(v1Path);
+    assert.equal(statAfter.size, statBefore.size, 'v2 0-write reopen must not modify swarm.db size');
     assert.equal(statAfter.mtimeMs, statBefore.mtimeMs, 'v2 0-write reopen must not modify swarm.db mtime');
 
     // Warm v1->v2 migration timing (5-run median/avg)
