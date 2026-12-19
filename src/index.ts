@@ -5,7 +5,7 @@ import {
   COORDINATOR_CHARTER, WORKER_CHARTER, ensureCoordinatorCharter, ensureWorkerCharter,
   removeSystemBlock as rSB, stripSwarmTaggedParts, upsertEphemeralDelta,
 } from "./charter.ts"
-import { autoTitle as aT, createSwarmCommand } from "./commands.ts"
+import { autoTitle as aT, createSwarmCommand, type DiffCommandReply } from "./commands.ts"
 import { loadConfig } from "./config.ts"
 import { checkFileAccess, heartbeatLeases } from "./leases.ts"
 import { getRegistry, type InstanceSlot } from "./registry.ts"
@@ -149,7 +149,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
     const p = (async () => {
       const o: Record<S, WorkerDiffStat> = {}; let j = 0
       await Promise.all([0, 1, 2, 3].slice(0, us.length).map(async () => {
-        for (let w; (w = us[j++]);) { const d = await worktreeDiffStat({ repoRoot: rr, dataDir: P(s), worktreePath: w.worktreePath, branch: w.branch, baseRef: w.baseRef }).catch(() => 0); d && (o[w.name] = d) }
+        for (let w; (w = us[j++]);) { const d: any = await worktreeDiffStat({ repoRoot: rr, dataDir: P(s), worktreePath: w.worktreePath, branch: w.branch, baseRef: w.baseRef }).catch(() => 0); d && (o[w.name] = d) }
       }))
       ;(dg.get(k) ?? 0) === gn && pt(dC, k, { at: pf(), stats: o }, 32)
       return nz(o)
@@ -236,7 +236,10 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
     const r = await rt[k]?.(tg, ...(iA(a) ? a : [a]))
     return { ok: !!r?.ok, ...f, ...(n && { worker: r?.worker || n }), [rK]: iS(r?.[rK]) ? r[rK] : "", ...op0({ truncated: !!r?.truncated, error: r?.error ?? (!r ? NA : "") }) }
   }
-  const gd = async (i: S, w0: U, sv?: B) => { const w = lo(w0); return WNR.test(w) ? qR(i, "getWorkerDiff", [w, !!sv], { worker: w }, w, "diff") : { ok: false, worker: w, diff: "", error: "invalid worker" } }
+  const gd = async (i: S, w0: U, sv?: B): Promise<DiffCommandReply> => {
+    const w = lo(w0)
+    return WNR.test(w) ? qR(i, "getWorkerDiff", [w, !!sv], { worker: w }, w, "diff") as Promise<DiffCommandReply> : { ok: false, worker: w, diff: "", error: "invalid worker" }
+  }
   const gp = async (i: S, q0: U) => (typeof q0 === "number" && Number.isInteger(q0) && q0 > 0 ? qR(i, "getSpoolMessage", q0, { seq: q0 }, "", "body") : { ok: false, seq: 0, body: "", error: "invalid seq" })
   const sh = {
     ctx: { get model() { return gC().model }, get session() { return gC().session } } as V2Context, getStatus: gSt,
@@ -263,17 +266,17 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   const s0 = ss.size
   await g.hydrateAsync(P(sl), D(sl), Math.max(12e4, sl.config.stall_nudge_ms))
   const fr = await g.ensureRpc(SWARM_RPC, {
-    snapshot: async (i) => { const d = ri(i); return d ? tR(d) : null },
-    board: async (i) => { const d = ri(i), sn = await bS(ow(d), d); return sn.swarm ? buildBoardSnapshot(sn) : null },
-    diff: async (i) => gd(ri(i), oJ(i) ? i.worker : "", !!(oJ(i) && i.salvage)),
-    spool: async (i) => gp(ri(i), oJ(i) ? i.seq : 0),
-    control: async (i) => {
+    snapshot: async (i: U) => { const d = ri(i); return d ? tR(d) : null },
+    board: async (i: U) => { const d = ri(i), sn = await bS(ow(d), d); return sn.swarm ? buildBoardSnapshot(sn) : null },
+    diff: async (i: U) => gd(ri(i), oJ(i) ? i.worker : "", !!(oJ(i) && i.salvage)),
+    spool: async (i: U) => gp(ri(i), oJ(i) ? i.seq : 0),
+    control: async (i: U) => {
       const no = (message: S) => ({ ok: false, message }), d = ri(i); if (!d) return no("missing sessionID")
       const s = ow(d), cf = (rs(s) as any).applyControl; if (!iF(cf)) return no(NA)
       try { const r = await cf({ ...(i as R), sessionID: d }); /^(?:merge(?:_all)?|kill|stop|respawn)$/.test(ts((i as R).action)) && bD(D(s)); return r }
       catch (e: any) { return no(e?.message ?? `${e}`) }
     },
-    doctor: async (i) => g.diagnose(ow(ri(i))), ping: async (i) => (ri(i), oK), bye: async (i) => (g.dropClient(...cl0(i)), oK),
+    doctor: async (i: U) => g.diagnose(ow(ri(i))), ping: async (i: U) => (ri(i), oK), bye: async (i: U) => (g.dropClient(...cl0(i)), oK),
   })
   ;(ss.size > s0 || fr) && g.rpcReg && await g.emitRpc("changed", { sessionID: "*", snapshot: null })
   const oE = async (tp: S, d: R) => {
@@ -335,9 +338,9 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
     const i = sf(ev), b = i ? ss.get(i) : U0, { model: m, agent, tools, system: sy, messages: ms } = ev as any
     if (i) {
       const p: CallerContext = {}, s0 = ts(m), ag = ts(agent)
-      oJ(m) && iS(m.id) ? ((p.model = mS(m)), ts(m.variant) && (p.variant = m.variant)) : s0 && (p.model = s0)
+      oJ(m) && iS(m.id) ? ((p.model = mS(m)), ts(m.variant) && (p.variant = m.variant as S)) : s0 && (p.model = s0)
       ag && (p.agent = ag); (p.model || ag) && sC(i, p)
-      b && p.model && ro(i).syncModelFromContext?.(i, oJ(m) ? m : p.model)
+      b && p.model && ro(i).syncModelFromContext?.(i, (oJ(m) ? m : p.model) as any)
     }
     const hd: readonly S[] = !b ? TOOL_NAMES : b.role === W ? ["swarm"] : []
     hd.length && tools && (iA(tools) ? (ev.tools = tools.filter((t) => !hd.includes(iS(t) ? t : t?.name))) : oJ(tools) && hd.forEach((k) => delete tools[k]))

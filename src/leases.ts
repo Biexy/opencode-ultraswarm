@@ -52,8 +52,8 @@ const releaseLeases = (s: SS, id: S, w: S, rsn: ReleaseReason, o?: { repoRoot?: 
 const lsL = (s: SS, id: S, o?: { worker?: S; holder?: S; mode?: LeaseMode; now?: N }): LeaseRecord[] => {
   const w = o?.worker ?? o?.holder, ts = o?.now ?? Date.now()
   return (w ? s.all<any>(`${A_Q} AND l.holder=?`, id, SEN, ts, w) : s.all<any>(A_Q, id, SEN, ts))
-    .filter((r) => r.norm_path !== SEN && (!o?.mode || r.mode === o.mode))
-    .map((r) => ({ swarmId: r.swarm_id, path: r.norm_path, worker: r.holder, mode: r.mode, workspace: r.workspace, grantedAt: r.created_at, expiresAt: r.expires_at }))
+    .filter((r: any) => r.norm_path !== SEN && (!o?.mode || r.mode === o.mode))
+    .map((r: any) => ({ swarmId: r.swarm_id, path: r.norm_path, worker: r.holder, mode: r.mode, workspace: r.workspace, grantedAt: r.created_at, expiresAt: r.expires_at }))
 }
 const listHolderWritePaths = (s: SS, id: S, w: S, now = Date.now()) => lsL(s, id, { worker: w, mode: "write", now }).map((l) => l.path)
 const checkFileAccess = (s: SS, o: WO & { targetPath: S; mode: LeaseMode; readOnly?: B; requireOwnLease?: B; scopedWrites?: B }): AccessResult => {
@@ -63,8 +63,8 @@ const checkFileAccess = (s: SS, o: WO & { targetPath: S; mode: LeaseMode; readOn
   const act = s.all<any>(A_Q, o.swarmId, SEN, o.now ?? Date.now()), c = fC(act, n, w, o.mode)
   if (c) return no(`conflict ${n || "."}: ${c.worker}`, c)
   if (o.mode === "write") {
-    const oa = act.filter((r) => r.holder === w)
-    const ok = oa.some((r) => r.norm_path !== SEN && r.mode === "write" && (!r.norm_path || n === r.norm_path || n.startsWith(`${r.norm_path}/`)))
+    const oa = act.filter((r: any) => r.holder === w)
+    const ok = oa.some((r: any) => r.norm_path !== SEN && r.mode === "write" && (!r.norm_path || n === r.norm_path || n.startsWith(`${r.norm_path}/`)))
     if ((o.requireOwnLease ?? (!!o.scopedWrites || oa.length > 0)) && !ok) return no(`outside leases: ${n || "."}`)
   }
   return { ok: true, path: n }

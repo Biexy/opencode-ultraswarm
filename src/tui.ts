@@ -94,7 +94,7 @@ export async function setup(ctx: any): Promise<() => Promise<void>> {
   const mk = (s: string) => { if (!s) return; if (snS.has(s)) snS.delete(s); else ev(snS); snS.add(s) }
   const pt = (m: SM, k: string, v: RpcSnapshot | null, pin?: string) => { if (!k) return; if (m.has(k)) m.delete(k); else ev(m, pin, snS); m.set(k, v) }
   const sSn = (sid: string, sp: RpcSnapshot | null) => {
-    const pv = sn().get(sid), m = new Map(sn()), cs = sp?.swarm.coordinatorSessionId
+    const pv = (sn() as SM).get(sid), m = new Map<string, RpcSnapshot | null>(sn() as SM), cs = sp?.swarm.coordinatorSessionId
     if (sp) {
       for (const w of sp.workers) if (w.sessionId) pt(m, w.sessionId, sp, cs)
       pt(m, sid, sp, cs); if (cs) pt(m, cs, sp, cs)
@@ -146,7 +146,7 @@ export async function setup(ctx: any): Promise<() => Promise<void>> {
       const gF = (k: "open" | "settled" | "post") => (k !== "post" && st ? (k === "open" ? st[0].open !== false : !!st[0][k]) : uS()[k])
       const tF = (k: "open" | "settled" | "post") => oD(() => {
         if (k !== "post" && st) sf(() => st[1]((m: any) => { m[k] = !gF(k) }))
-        else setUS((v) => ({ ...v, [k]: !v[k] }))
+        else setUS((v: { open: boolean; settled: boolean; post: boolean }) => ({ ...v, [k]: !v[k] }))
       })
       const rt = el("box", { flexDirection: "column" })
       insert(rt, () => {

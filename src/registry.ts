@@ -305,7 +305,7 @@ export class SwarmRegistry implements RegistrySymbolApi {
   isWorkerSession(s: S): B { const t = this; return q(() => !!s && (t.sessions.get(s)?.role === K0 || t.rts(s).some((r) => !!r.isWorkerSession?.(s))), false) }
   getWorktreePath(s: S): S | null {
     const t = this
-    return q(() => { const b = s ? t.sessions.get(s) : 0; return (b?.role === K0 && b.worktreePath) || (s && t.rts(s).map((r) => r.getWorktreePath?.(s)).find(Boolean)) || null }, null)
+    return q(() => { const b: any = s ? t.sessions.get(s) : 0; return (b?.role === K0 && b.worktreePath) || (s && t.rts(s).map((r) => r.getWorktreePath?.(s)).find(Boolean)) || null }, null)
   }
   async haltSession(s: S): Promise<B> {
     if (!s) return false; let ok = false

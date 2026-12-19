@@ -207,7 +207,7 @@ const pruneFinishedSwarms = (s: SS, keep = 25): PruneResult => {
   })
   const rs = s.all<A>(`SELECT id,repo_root FROM swarms WHERE status='stopped' ORDER BY ${UA} DESC LIMIT -1 OFFSET ?`, Math.max(0, Math.floor(keep)))
   if (!rs.length) return { ids: [], refs: [] }
-  const ids: S[] = rs.map((x) => x.id), refs: PruneResult["refs"] = []
+  const ids: S[] = rs.map((x: A) => x.id), refs: PruneResult["refs"] = []
   for (const x of rs) s.tx(() => {
     for (const c of s.all<A>(`SELECT ref_name FROM checkpoints WHERE ${SW}=? AND ref_name IS NOT NULL`, x.id)) if (c.ref_name) refs.push({ repoRoot: x.repo_root, refName: c.ref_name })
     for (const t of ["message_mentions", "checkpoints"]) s.run(`DELETE FROM ${t} WHERE ${SW}=?`, x.id)

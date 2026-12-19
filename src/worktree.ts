@@ -260,7 +260,7 @@ const bD = async (rr: S, dd: S, refs: readonly S[]) => {
   })
 }
 const fD = (rr: S, dd: S, ref: S, base = "HEAD", maxBytes = 65536): P<{ ok: B; diff?: S; truncated?: B; error?: S }> =>
-  tS(async () => {
+  tS<{ ok: B; diff?: S; truncated?: B; error?: S }>(async () => {
     const raw = await gO(rr, dd, ["diff", ...NE, "--no-color", `${aRf(base || "HEAD")}..${aRf(ref)}`, "--"], { ms: 1e4, ro: true })
     const diff = slU(raw, Math.min(262144, Math.max(256, Math.floor(maxBytes))), "\n... [truncated]")
     return { ok: true, diff, ...(diff !== raw ? { truncated: true } : {}) }
