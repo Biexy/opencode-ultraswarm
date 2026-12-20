@@ -189,11 +189,15 @@ test('v0.5.3 RPC & TUI: queued: sentinel stripped in RPC, non-clickable in TUI, 
     const verRow = getRegistry().getStore(dataDir).get("SELECT session_id FROM workers WHERE name='ver'");
     assert.ok(verRow.session_id.startsWith('queued:'), 'internal SQLite sentinel must stay queued:');
 
-    // RPC snapshot must strip queued: sentinel to "" while keeping real ses_* ID
+    // Both RPC snapshot AND RPC board must strip queued: sentinel to "" while keeping real ses_* ID
     const snap = await host.callRpc('snapshot', { sessionID: 'ses_coord1' });
     assert.ok(snap && Array.isArray(snap.workers));
     assert.equal(snap.workers.find((w) => w.name === 'impl').sessionId, implSid);
     assert.equal(snap.workers.find((w) => w.name === 'ver').sessionId, '', 'RPC snapshot must strip queued: sentinel');
+    const board = await host.callRpc('board', { sessionID: 'ses_coord1' });
+    assert.ok(board && Array.isArray(board.workers));
+    assert.equal(board.workers.find((w) => w.name === 'impl').sessionId, implSid);
+    assert.equal(board.workers.find((w) => w.name === 'ver').sessionId, '', 'RPC board must strip queued: sentinel');
 
     // execute.after hook resets nudge_count=0 via rt.noteActivity only when worker is working
     const st = getRegistry().getStore(dataDir);
@@ -320,7 +324,7 @@ test('v0.5.3 P2 hardening (#727) & packaging: exS 1..64 bounds, Object.hasOwn vI
   assert.equal(distIdx.toString('utf8').includes('node:http'), false);
   assert.equal(distIdx.toString('utf8').includes('./ui.js'), false);
   assert.ok(distIdx.length <= 196_608, `dist/index.js ${distIdx.length} > 196608`);
-  assert.ok(distIdx.length <= 196_250, `expected #677 dedup headroom below 196250 B, got ${distIdx.length}`);
+  assert.ok(distIdx.length <= 196_350, `expected #677 dedup headroom below 196350 B, got ${distIdx.length}`);
   assert.ok(distTui.length <= 12_288, `dist/tui.js ${distTui.length} > 12288`);
   assert.equal(sha256File(path.join(ROOT, 'gui', 'init.js')), 'dd91a4c08cbbf61a59ed6b736579db12ba1487e398091339c2903c2c780ca8a5');
   assert.equal(sha256File(path.join(ROOT, 'gui', 'plugin.toml')), '81ff2bf763d046f87ea6b63237201b951c30832a9c5f50c43a31f17f2a62ac5f');

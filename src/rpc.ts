@@ -45,7 +45,7 @@ export function buildBoardSnapshot(i: UiSnapshotInput): UiSnapshot {
   const a = w ? M0(0, e - w.createdAt) : 0, p = (u: number, m: number | null) => (m! > 0 ? (u * 100) / m! : 0)
   const t = w?.tokensUsed ?? 0, m = w?.maxTokens ?? 0, n = w?.maxMinutes ?? 0, c = w?.costUsd ?? 0, d = w?.maxCostUsd ?? null
   const o: UiSnapshot = {
-    swarm: w, workers, leases, messages: messages.slice(-500),
+    swarm: w, workers: workers.map((x) => (x.sessionId?.startsWith("queued:") ? { ...x, sessionId: "" } : x)), leases, messages: messages.slice(-500),
     stats: { headSeq: q, tokens: t, turns: w?.turnsUsed ?? 0, elapsedMs: a, budgetPct: w ? Math.round(M0(p(t, m), p(a, n * 6e4), p(c, d))) : 0, costUsd: c, maxTokens: m, maxMinutes: n, maxCostUsd: d },
   }
   if (i.clockPaused ?? w?.clockPaused ?? (w && s !== "active")) o.stats.clockPaused = true
