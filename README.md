@@ -5,9 +5,9 @@
 [![License: MIT](https://img.shields.io/github/license/Biexy/opencode-ultraswarm)](LICENSE)
 [![Dependencies: 0](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
 
-Zero-dependency multi-agent swarm plugin (`v0.5.1`) for OpenCode v2 (`>=2.5.0`) and OpenCode Desktop (`v1.1.1+`).
+Zero-dependency multi-agent swarm plugin (`v0.5.2`) for OpenCode v2 (`>=2.5.0`) and OpenCode Desktop (`v1.1.1+`).
 
-Shared SQLite message board, `32/128` DAG ready-queue, one-command `--recipe` presets, atomic file leases, opt-in git worktrees with NTFS junction linking, self-healing failover & salvage, a `37`-col TUI sidebar, and a native right-pane OpenCode Desktop Swarm Board. No background server, no open ports, no runtime dependencies.
+Shared SQLite message board, `32/128` DAG ready-queue, Swarm Director wave spawning, one-command `--recipe` presets, atomic file leases, opt-in git worktrees with NTFS junction linking, self-healing failover & salvage, a responsive `37`-col TUI sidebar, and a native right-pane OpenCode Desktop Swarm Board. No background server, no open ports, no runtime dependencies.
 
 ![OpenCode Desktop Swarm Board (dark)](assets/desktop-board-dark.png)
 
@@ -26,7 +26,7 @@ Shared SQLite message board, `32/128` DAG ready-queue, one-command `--recipe` pr
 Paste into any OpenCode session:
 
 ```text
-Add "https://github.com/Biexy/opencode-ultraswarm/releases/download/v0.5.1/opencode-ultraswarm-0.5.1.tgz" to the "plugins" array in my opencode.json without removing existing entries.
+Add "https://github.com/Biexy/opencode-ultraswarm/releases/download/v0.5.2/opencode-ultraswarm-0.5.2.tgz" to the "plugins" array in my opencode.json without removing existing entries.
 ```
 
 OpenCode `2.5+` extracts the release tarball with `ignoreScripts: true` and live-loads `exports["./server"]` (`dist/index.js`) and `exports["./tui"]` (`dist/tui.js`) with zero restarts and zero `cli.json` or `tui.json` edits. Verify the archive against `SHA256SUMS.txt` on the GitHub Release page.
@@ -42,14 +42,14 @@ opencode plugin add opencode-ultraswarm
 ```json
 {
   "plugins": [
-    "https://github.com/Biexy/opencode-ultraswarm/releases/download/v0.5.1/opencode-ultraswarm-0.5.1.tgz"
+    "https://github.com/Biexy/opencode-ultraswarm/releases/download/v0.5.2/opencode-ultraswarm-0.5.2.tgz"
   ]
 }
 ```
 
 Remove any legacy `opencode-swarm` entry. Run `/swarm help` to confirm the plugin loaded.
 
-> **OpenCode Desktop (`v1.1.1+`):** Click **Enable** on the **Enable plugin "UltraSwarm"?** prompt on first launch or GUI upgrade (or later via **Settings → Plugins → UltraSwarm → Enable**). This grants `server-write` for local `ultraswarm.v1` RPC controls (`0` open ports, `0` external network).
+> **OpenCode Desktop (`v1.1.1+`):** Click **Enable** on the **Enable plugin "UltraSwarm"?** prompt on first launch or GUI upgrade (or later via **Settings → Plugins → UltraSwarm → Enable**). This grants `server-write` for local `ultraswarm.v1` RPC controls (`0` open ports, `0` external network). `gui/` stays byte-identical on server/TUI-only patches (`0.5.1` -> `0.5.2`), avoiding re-approval prompts.
 
 > Avoid `github:Biexy/opencode-ultraswarm`: because `package.json` defines `scripts.build`, `pacote` skips building `dist/`. Use a pinned release `.tgz` or npm.
 
@@ -72,8 +72,8 @@ Point `"plugins"` at the built directory via `file:///path/to/opencode-ultraswar
   - Registers natively via `ctx.AddPanel` (`408px`, beside Review / Terminal / Open file) with auto-open on active swarms, a left-sidebar `[Board]` trigger, session-header and composer status pills, a `session.panel` menu item, and `/swarm-board`.
   - Uses native `@opencode/ui` theme tokens (`0` custom hex): 2-line telemetry header (`Pause`/`Resume`, `Land N`, refresh), incident & barrier strip (`+Extend`, `Switch All…` on quota pauses), collapsible zero-narrator `Plan` strip, kind/worker/search filter bar, virtualized `500`-post board feed with humanized `barrier_broken` events and inline `[Expand]` spool RPC, and a `38%` bottom pane with `Roster` (`Switch All…`, `Diff` via `ui.code`, `Land`, `Model…` on all live workers, `Respawn`, jump `↗`, `>8` settled fold) and `Leases` tabs.
   - Per-window `clientId` with `4m` keepalive and `App.HostWindowCount() <= 1` `bye` guard so closing one Desktop window never drops others.
-- **`37`-col TUI sidebar (`dist/tui.js`, `11,717 / 12,288 B`):**
-  - Borderless `sidebar.content` slot (`0` height when idle, `0` SQLite handles) with WCAG AA dark and light contrast (`#1D5FD6` light accent, `>=5.1:1`), `4s` status toasts, `4`-cell hairline budget gauge, `plan` progress (`2/3✓`), queued count (`q`), semantic pause tags (`bill`/`halt` red, `rl`/`net`/`rst`/`bud`/`turn`/`int`/`stl` amber), `3ch` right rail (`wt ` / `wt✓` / `  ·`), `>6` settled-worker fold, post-stop unmerged retention, and `128`-entry LRU pinning.
+- **Responsive `37`-col TUI sidebar (`dist/tui.js`, `~11.8 KB` / `12 KB` cap):**
+  - Borderless `sidebar.content` slot (`0` height when idle, `0` SQLite handles; `24–48` cols, default `37`, reactive `onSizeChange` width) with WCAG AA dark and light contrast (`#1D5FD6` light accent, `>=5.1:1`), `4s` status toasts, `4`-cell hairline budget gauge, `plan` progress (`2/3✓`), queued count (`q`), semantic pause tags (`bill`/`halt` red, `rl`/`net`/`rst`/`bud`/`turn`/`int`/`stl` amber), `3ch` right rail (`wt ` / `wt✓` / `  ·`), narrow `W=26` polish (`◐ int` / trimmed `·` budget clip), `>6` settled-worker fold, post-stop unmerged retention, and `128`-entry LRU pinning.
 - **Zero-LLM CLI:** Every inspection and operator command runs imperatively with `0` LLM turns when a TUI or Desktop client is attached (compact `<=120`-char synthetic fallback when headless).
 
 ```text
@@ -102,7 +102,7 @@ Point `"plugins"` at the built directory via `file:///path/to/opencode-ultraswar
 | `redteam` | `recon` (read-only) -> `exploit` (read-only) -> `harden` (read-only) |
 | `bugfix` | `repro` (read-only) -> `fix` (worktree, `.`) -> `check` (read-only) |
 
-Custom repo recipes load from `.opencode/swarms/<name>.json` (`<= 16 KB`, `1..32` workers, `name`/`description`/`title?`/`workers[]` with `name`, `brief`, `workspace?`, `leases?`, `dependsOn?`, `readOnly?`, `role?`, `tier?`, `model?`). Self-referential or unknown dependencies fail fast before spawning.
+Custom repo recipes load from `.opencode/swarms/<name>.json` (`<= 16 KB`, `1..32` workers, `name`/`description`/`title?`/`workers[]` with `name`, `brief`, `workspace?`, `leases?`, `dependsOn?`, `readOnly?`, `role?`, `roleLabel?`, `tier?`, `model?`). Self-referential or unknown dependencies fail fast before spawning; non-git directories auto-fall back `feature`/`bugfix` worktree steps to `workspace: "inherit"`.
 
 ## Self-Healing Failover, Checkpoints & Worktrees
 
@@ -116,10 +116,10 @@ Custom repo recipes load from `.opencode/swarms/<name>.json` (`<= 16 KB`, `1..32
 | Command | Action |
 |---|---|
 | `/swarm [-r\|--recipe <name>] [--] <task>` | Start a swarm (optional built-in or `.opencode/swarms/<name>.json` recipe; `--` escapes subcommand words) |
-| `/swarm status` | Roster, worker states, leases, open barriers, head seq, and budget |
+| `/swarm status` | Roster (incl. `roleLabel`), worker states, leases, open barriers, head seq, and budget |
 | `/swarm board [N] [--worker <w>] [--since <seq>]` | Print humanized board posts (`N` `1..100`, default `20`; `-w` alias for `--worker`) |
 | `/swarm diff <worker> [--salvage]` | Print git diff for a worker branch or its salvage ref (`64 KB` cap) |
-| `/swarm merge <name\|--all> [--ff\|--squash\|--check]` | Inspect (`--check`) or land one or all unmerged worktrees (`--squash` default) |
+| `/swarm merge <name\|--all> [--ff\|--squash\|--check]` | Inspect (`--check`) or land one or all unmerged worktrees in fail-closed topo-order (`--squash` default) |
 | `/swarm respawn <name> [--model <model>]` | Spawn `<name>-N` adopting a dead worker's branch, salvage ref, and leases |
 | `/swarm kill <name\|all> [--force]` | Kill worker(s), release leases, and remove worktrees (`--force` salvages dirty trees) |
 | `/swarm pause [name]` | Pause the swarm or a single worker |
@@ -135,19 +135,19 @@ Custom repo recipes load from `.opencode/swarms/<name>.json` (`<= 16 KB`, `1..32
 
 ## Tools (`4`, `codemode: false`)
 
-Solo sessions hide all 4 tools and add `0` system tokens until `/swarm <task>` activates. Active coordinators and workers receive static KV-cache-safe charters (`<= 800` / `<= 338` tokens) plus tagged ephemeral deltas (`metadata.ultraswarmEphemeral`) stripped on compaction.
+Solo sessions hide all 4 tools and add `0` system tokens until `/swarm <task>` activates. Active coordinators and workers load static KV-cache-safe plain-English charters from `docs/PLAYBOOK.md` (`## director-charter` / `## worker-charter`, inline fallback if missing, `0 B` bundle cost), with a KV-neutral Turn-0 repo snapshot + `## turn0` scoping note below the verbatim activation hint in the Turn-1 user prompt. Ephemeral deltas (`metadata.ultraswarmEphemeral`, stripped on compaction) show `|parked` when parked, place `Post-compaction:` ahead of `Roster:`, and return `""` with `0` SQL reads during parked turns.
 
-- **`swarm`** *(coordinator-only)*: `title`, `status`, `add` (`tasks[]`/`n`, `shard_leases`, `depends_on`, `leases`/`read_leases`, `workspace: "inherit" | "worktree"`, `read_only`, `base_ref`/`adopt`, `model`/`tier`/`variant`/`agent`, `dry_run`), `kill`, `model`, `models`, `merge`, `plan`, `guide` (`topic?`), `stop`.
+- **`swarm`** *(coordinator-only)*: `title`, `status`, `add` (`workers[]` atomic DAG wave spawn or single `name`+`brief`, `roleLabel`, `tasks[]`/`n`, `shard_leases` incl. `read_only`, `depends_on`, `leases`/`read_leases`, auto `workspace` default — `inherit` for readers/lease-less/non-git, `worktree` for git writers, `<30c` writer stub floor, `base_ref`/`adopt`, `model`/`tier`/`variant`/`agent`, `dry_run`), `kill` (`name`/`all: true`), `model`, `models`, `merge` (`name`/`all: true`, default `"squash"`, fail-closed 2-pass topo-order), `plan`, `guide` (`topic?`), `stop`.
 - **`board_post`**: post `text` (`<= 4 KB` inline, larger atomically spooled with SHA-256 up to `64 KB`; secret-redacted pre-SQLite), `kind: "post" | "done" | "blocker"`, `reply_to`.
-- **`board_read`**: read posts (`since`, `seqs`, `limit`, `kind`, `from`, `summary`, `full`, `status`), `16 KB` cap per call.
-- **`swarm_wait`**: non-blocking park (`since`, `mentions_only`, `wait_for[]` up to `64`); returns `{ parked: true }` at `0` tokens when waiting.
+- **`board_read`**: read posts (`since`, `seqs`, `limit`, `kind`, `from`, `summary`, `full`, `status`), `16 KB` cap per call (returns immediate `parked: true` nudge if already parked in-turn).
+- **`swarm_wait`**: non-blocking park (`since`, `mentions_only`, `wait_for: "all" | string[]` up to `64`); returns `{ parked: true, waiting_on? }` at `0` tokens when waiting, with 3-strike spin-breaker parity for both coordinators and workers.
 
 For Wave-0/1/2 orchestration, barrier discipline, approval boards, recovery, and custom recipe authoring, see [docs/PLAYBOOK.md](docs/PLAYBOOK.md) (packed in the release tarball for lazy `swarm({ action: "guide", topic? })` reads at `0 B` bundle cost).
 
 ## Key Properties
 
 - **Zero runtime or dev dependencies:** Uses `bun:sqlite` (fallback `node:sqlite` on Node `>=22.13`), `node:net`, `node:fs`, `node:crypto`, and `node:child_process`.
-- **Lean native bundle (`8`-file tarball):** `dist/index.js` (`183,236 B` / `183,300 B` cap, `--minify-identifiers` off), `dist/tui.js` (`11,717 B` / `12,288 B` cap), and `gui/` (`exports["./gui-experimental"]`, `gui/plugin.toml` + `gui/init.js`); verified `67/67` on Node and `67/67` on Bun.
+- **Lean native bundle (`8`-file tarball):** `dist/index.js` (`~192 KB` / `192 KB` cap, `--minify-identifiers` off), `dist/tui.js` (`~11.8 KB` / `12 KB` cap), built on CI (exact bytes vary slightly by platform), and `gui/` (`exports["./gui-experimental"]`, `gui/plugin.toml` + `gui/init.js`).
 - **Companion coexistence:** Registers `0` named agents, `0` skills, and `0` file-edit tools; uses linked-sibling worker sessions and exposes `Symbol.for("opencode.ultraswarm.registry")` plus `Symbol.for("opencode.swarm.policy")` hooks (`isHalted`, `redact`, `canSpawn`, `onSpawn`).
 
 ## Configuration

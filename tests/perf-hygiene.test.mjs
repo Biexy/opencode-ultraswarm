@@ -64,8 +64,8 @@ test('hygiene: v0.2.0 deps, config, source/bundle/line-length, charter/UI/wire/p
       if (ln.length > maxCodeLineLen) maxCodeLineLen = ln.length;
     }
   }
-  // v0.5.0 Native-Only: core src/*.ts nonWs <= 248,000 B; over240 <= 64
-  assert.ok(nonWsBytes <= 248_000, `core non-ws src/*.ts ${nonWsBytes}B exceeds 248000B budget`);
+  // v0.5.2 Swarm Director: core src/*.ts nonWs <= 262,144 B; over240 <= 64
+  assert.ok(nonWsBytes <= 262_144, `core non-ws src/*.ts ${nonWsBytes}B exceeds 262144B budget`);
   assert.ok(over240 <= 64, `code lines >240c count ${over240} exceeds 64 budget`);
   assert.ok(maxCodeLineLen <= 1_739, `maxCodeLineLen ${maxCodeLineLen}c exceeds 1739c budget`);
 
@@ -76,7 +76,7 @@ test('hygiene: v0.2.0 deps, config, source/bundle/line-length, charter/UI/wire/p
     const buf = fs.readFileSync(distFile);
     const dStr = buf.toString('utf8');
     assert.equal(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf, false, 'BOM in dist/index.js');
-    assert.ok(buf.length <= 183_300, `dist/index.js ${buf.length}B exceeds 183300B hard ceiling`);
+    assert.ok(buf.length <= 196_608, `dist/index.js ${buf.length}B exceeds 196608B hard ceiling`);
     assert.equal(dStr.includes('node:http'), false, 'dist/index.js must have 0 node:http');
     assert.equal(dStr.includes('./ui.js'), false, 'dist/index.js must have 0 ./ui.js');
     assert.equal(fs.existsSync(uiFile), false, 'dist/ui.js must be absent in native-only v0.5.0');

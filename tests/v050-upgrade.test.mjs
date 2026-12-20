@@ -159,7 +159,7 @@ test('v0.5.0 32/128 DAG Ready-Queue: queued FIFO, lifted provider cap, stale act
 
     // 3. Downstream queued worker waits until upstream posts [done], then auto-promotes
     const down = parseRes(await host.invokeTool('swarm', {
-      action: 'add', name: 'dn', brief: 'Runs after sp-1.', depends_on: ['sp-1'], model: 'mockp2/f1',
+      action: 'add', name: 'dn', brief: 'Downstream task running after sp-1 completes.', depends_on: ['sp-1'], model: 'mockp2/f1',
     }, { sessionID: 'c-dag' }));
     assert.equal(down.ok, true);
     assert.equal(down.workers[0].state, 'queued');
@@ -239,8 +239,8 @@ test('v0.5.0 32/128 DAG Ready-Queue: queued FIFO, lifted provider cap, stale act
     // Launch-fail cascade: occupy both max_concurrent=2 slots, queue f1 + f2(depends_on:['f1']) via addWorkers (populates qp!), then free slot -> f1 fails launch -> f2 cascades immediately to stopped:dependency_failed!
     const h0 = await rt.addWorkers('c-rt', { name: 'occ', brief: 'occupy slots', tasks: ['1', '2'], homogeneous: true });
     assert.equal(h0.ok, true);
-    const qf1 = await rt.addWorkers('c-rt', { name: 'f1', brief: 'will fail launch' });
-    const qf2 = await rt.addWorkers('c-rt', { name: 'f2', brief: 'depends on f1', depends_on: ['f1'] });
+    const qf1 = await rt.addWorkers('c-rt', { name: 'f1', brief: 'Queued worker whose launch intentionally fails.' });
+    const qf2 = await rt.addWorkers('c-rt', { name: 'f2', brief: 'Downstream worker depending on f1 launch result.', depends_on: ['f1'] });
     assert.equal(qf1.workers[0].state, 'queued');
     assert.equal(qf2.workers[0].state, 'queued');
     failLaunchFor = 'f1';
@@ -402,7 +402,7 @@ test('v0.5.0 Tier 1B fleet model switching, recipes & security hardening, /swarm
     assert.equal(repFiles.length, 1);
     const repTxt = fs.readFileSync(path.join(repDir, repFiles[0]), 'utf8');
     assert.equal(repTxt.includes('CANARY'), false);
-    assert.equal(JSON.parse(repTxt).v, '0.5.0');
+    assert.equal(JSON.parse(repTxt).v, '0.5.2');
 
     // Create ahead-committed worktree in repoA, then test doctor --prune from repoB (cross-repo protection!)
     const wtAhead = await createWorktree({ cwd: repoA.dir, dataDir, swarmId: 'sw-cross', workerName: 'wa' });

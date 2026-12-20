@@ -1,6 +1,6 @@
 {
   "name": "opencode-ultraswarm",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Lean, zero-dependency OpenCode v2 multi-agent swarm orchestration plugin with SQLite v5 board, 32/128 DAG ready-queue, declarative recipes, opt-in git worktrees, and native OpenCode Desktop right-pane Swarm Board.",
   "license": "MIT",
   "repository": {

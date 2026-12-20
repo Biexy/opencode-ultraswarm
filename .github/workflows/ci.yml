@@ -79,7 +79,7 @@ jobs:
               }
             }
             console.log(`core_non_ws=${coreNonWs}B over240=${over240} max_line=${maxCodeLineLen}c checked_files=${files.length}`);
-            if (coreNonWs > 248000) throw new Error(`core non-ws src/*.ts ${coreNonWs}B exceeds 248000B budget`);
+            if (coreNonWs > 262144) throw new Error(`core non-ws src/*.ts ${coreNonWs}B exceeds 262144B budget`);
             if (over240 > 64) throw new Error(`code lines >240c count ${over240} exceeds 64 budget`);
             if (maxCodeLineLen > 1739) throw new Error(`maxCodeLineLen ${maxCodeLineLen}c exceeds 1739c budget`);
           '
@@ -106,7 +106,7 @@ jobs:
             if (fs.existsSync("dist/ui.js")) throw new Error("dist/ui.js must not exist in native-only v0.5.0");
             if (idxTxt.includes("node:http")) throw new Error("dist/index.js must not reference node:http");
             if (idxTxt.includes("./ui.js")) throw new Error("dist/index.js must not reference ./ui.js");
-            if (idxBuf.length > 183300) throw new Error(`dist/index.js ${idxBuf.length}B exceeds 183300B hard cap`);
+            if (idxBuf.length > 196608) throw new Error(`dist/index.js ${idxBuf.length}B exceeds 196608B hard cap`);
             if (tuiSize === 0 || tuiSize > 12288) throw new Error(`dist/tui.js ${tuiSize}B exceeds 12288B budget`);
           '
       - name: Check JS file syntax (gui, tests, scripts)

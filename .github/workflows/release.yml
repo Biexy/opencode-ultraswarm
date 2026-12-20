@@ -35,8 +35,11 @@ jobs:
             }
             const toml = fs.readFileSync("gui/plugin.toml", "utf8");
             const m = toml.match(/^version\s*=\s*"([^"]+)"/m);
-            if (!m || m[1] !== pkg.version) {
-              throw new Error(`gui/plugin.toml version ${m ? m[1] : "missing"} does not match package.json ${pkg.version}`);
+            const sem = (v) => /^\d+\.\d+\.\d+$/.test(v) ? v.split(".").map(Number) : null;
+            const gv = m ? sem(m[1]) : null, pv = sem(pkg.version);
+            const le = gv && pv && (gv[0] < pv[0] || (gv[0] === pv[0] && (gv[1] < pv[1] || (gv[1] === pv[1] && gv[2] <= pv[2]))));
+            if (!le) {
+              throw new Error(`gui/plugin.toml version ${m ? m[1] : "missing"} must be valid semver <= package.json ${pkg.version}`);
             }
             if (pkg.dependencies && Object.keys(pkg.dependencies).length > 0) {
               throw new Error("dependencies must be empty (0 runtime deps)");

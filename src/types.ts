@@ -1,3 +1,4 @@
+declare global { const __USW_VER__: string | undefined }
 export const PLUGIN_ID = "opencode-ultraswarm", REGISTRY_SYMBOL = Symbol.for("opencode.ultraswarm.registry"), POLICY_SYMBOL = Symbol.for("opencode.swarm.policy"), EPHEMERAL_META_KEY = "ultraswarmEphemeral"
 export const TOOL_NAMES = ["swarm", "board_post", "board_read", "swarm_wait"] as const, WORKER_TOOL_NAMES = ["board_post", "board_read", "swarm_wait"] as const
 export const V2_EVENT_TYPES = [
@@ -64,8 +65,17 @@ export interface DoctorReport {
 export interface PlanThread { id: string; title: string; goal?: string; tasks: string[] }
 export interface SwarmPlan { goal?: { title: string; line?: string }; threads: PlanThread[] }
 export interface DerivedThreadView { id: string; title: string; status: DerivedThreadStatus; done: number; total: number; workers: string[] }
+export type WaitForSpec = string[] | "all"
+export interface MergeOptions { all?: boolean; mode?: MergeMode; message?: string }
+export interface AddWaveWorkerSpec {
+  name: string; brief: string; role?: string; roleLabel?: string; role_label?: string; workspace?: WorkspaceMode
+  leases?: string[]; shardLeases?: string[]; shard_leases?: string[]; readLeases?: string[]; read_leases?: string[]
+  leaseMode?: LeaseMode; lease_mode?: LeaseMode; readOnly?: boolean; read_only?: boolean
+  dependsOn?: string[]; depends_on?: string[]; tasks?: string[]; n?: number; homogeneous?: boolean
+  agent?: string; model?: string; tier?: string; variant?: string; baseRef?: string; base_ref?: string; adopt?: string
+}
 export interface RecipeWorkerSpec {
-  name: string; role?: string; workspace?: WorkspaceMode; leases?: string[]; readOnly?: boolean
+  name: string; role?: string; roleLabel?: string; workspace?: WorkspaceMode; leases?: string[]; readOnly?: boolean
   dependsOn?: string[]; brief: string; tier?: string; model?: string
 }
 export interface RecipeSpec { name: string; description: string; title?: string; workers: RecipeWorkerSpec[] }
@@ -81,7 +91,7 @@ export interface WorkerRecord {
   worktreePath: string | null; branch: string | null; baseRef: string | null; state: WorkerState; readOnly?: boolean; waitSince: number; mentionsOnly: boolean
   dirty: boolean; lastReadSeq: number; lastActivityAt: number; nudgeCount: number; turnsUsed: number; fallbackIndex: number; createdAt: number; updatedAt: number
   mergedAt?: number | null; mergedCommit?: string | null; mergedBranchSha?: string | null; pauseReason?: PauseReasonValue | null
-  salvageRef?: string | null; salvage?: SalvageInfo | null; deps?: string[]; adoptFrom?: string | null
+  salvageRef?: string | null; salvage?: SalvageInfo | null; deps?: string[]; adoptFrom?: string | null; roleLabel?: string | null
 }
 export interface MessageRecord { swarmId: string; seq: number; ts: number; sender: string; kind: MessageKind; mentions: string[]; replyTo: number | null; body: string; spoolPath: string | null; sha256: string | null }
 export interface LeaseRecord { swarmId: string; path: string; worker: string; mode: LeaseMode; workspace: WorkspaceMode; grantedAt: number; expiresAt: number }

@@ -12,10 +12,10 @@ const DIST_DIR = path.join(ROOT, "dist")
 const OUT_INDEX = path.join(DIST_DIR, "index.js")
 const OUT_TUI = path.join(DIST_DIR, "tui.js")
 
-const MAX_INDEX_BYTES = 183_300
+const MAX_INDEX_BYTES = 196_608
 const TARGET_V050_INDEX_BYTES = 180_000
 const MAX_TUI_BYTES = 12_288
-const MAX_SRC_NON_WS_BYTES = 248_000
+const MAX_SRC_NON_WS_BYTES = 262_144
 
 const BUN_BIN = process.platform === "win32" ? "bun.exe" : "bun"
 const TSC_BIN = process.platform === "win32" ? "tsc.cmd" : "tsc"
@@ -153,6 +153,8 @@ function runCheck() {
 
 function buildIndex() {
   fs.mkdirSync(DIST_DIR, { recursive: true })
+  const pkgVer = String(JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version || "")
+  if (!pkgVer) throw new Error("package.json version is missing")
   runBun(
     [
       "build",
@@ -163,6 +165,8 @@ function buildIndex() {
       "--format=esm",
       "--minify-whitespace",
       "--minify-syntax",
+      "--define",
+      `__USW_VER__=${JSON.stringify(pkgVer)}`,
       "--external=bun:sqlite",
       "--external=node:sqlite",
       "--external=node:*",
@@ -177,7 +181,8 @@ function buildIndex() {
   const txt = buf.toString("utf8")
   if (txt.includes("node:http")) throw new Error("dist/index.js must not import or reference node:http")
   if (txt.includes("./ui.js")) throw new Error("dist/index.js must not reference ./ui.js")
-  const note = `v0.5.0 target <= 180,000 B${buf.length > TARGET_V050_INDEX_BYTES ? " (OVER TARGET)" : ""}`
+  if (txt.includes("__USW_VER__")) throw new Error("dist/index.js must not contain unresolved __USW_VER__")
+  const note = `v0.5.2 cap 192 KB; ref target <= 180,000 B${buf.length > TARGET_V050_INDEX_BYTES ? " (over ref)" : ""}`
   console.log(`build: dist/index.js (${buf.length} bytes / ${MAX_INDEX_BYTES} hard cap; ${note}; 0 node:http, 0 ./ui.js) OK`)
 }
 

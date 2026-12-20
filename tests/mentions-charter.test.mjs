@@ -17,6 +17,8 @@ import {
   formatBoardFrame,
   formatWakeupDelta,
   formatWorkerInitPrompt,
+  getCoordinatorCharter,
+  getWorkerCharter,
   isSwarmTaggedPart,
   makeSwarmDeltaPart,
   removeSystemBlock,
@@ -75,27 +77,29 @@ test('charter: static v0.2.0 caps, idempotent ensure/remove system blocks, ephem
   assert.equal(COORDINATOR_ACTIVATION_HINT, 'Swarm active. Follow the coordinator charter in system.');
 
   // Idempotent append (byte-identical) & removal for both object and string entries
+  const activeWc = getWorkerCharter();
+  const activeCc = getCoordinatorCharter();
   const system = [{ type: 'text', text: 'Base system prompt' }];
   ensureWorkerCharter(system);
   ensureWorkerCharter(system);
   assert.equal(system.length, 2);
-  assert.equal(system[1].text, WORKER_CHARTER);
+  assert.equal(system[1].text, activeWc);
 
   ensureCoordinatorCharter(system);
   ensureCoordinatorCharter(system);
   assert.equal(system.length, 3);
-  assert.equal(system[2].text, COORDINATOR_CHARTER);
-  removeSystemBlock(system, COORDINATOR_CHARTER);
+  assert.equal(system[2].text, activeCc);
+  removeSystemBlock(system, activeCc);
   assert.equal(system.length, 2);
-  assert.equal(system.some((s) => s.text === COORDINATOR_CHARTER), false);
+  assert.equal(system.some((s) => s.text === activeCc), false);
 
-  // Also recognizes and removes plain string entries
-  const strSystem = [WORKER_CHARTER];
+  // Also recognizes and removes plain string entries (uses active loaded charter)
+  const strSystem = [activeWc];
   ensureWorkerCharter(strSystem);
   assert.equal(strSystem.length, 1);
   ensureSystemBlock(strSystem, COORDINATOR_CHARTER);
   assert.equal(strSystem.length, 2);
-  removeSystemBlock(strSystem, WORKER_CHARTER);
+  removeSystemBlock(strSystem, activeWc);
   assert.equal(strSystem.length, 1);
 
   // Ephemeral delta upsert replaces only ultraswarmEphemeral, preserving bigboyEphemeral & reasoning

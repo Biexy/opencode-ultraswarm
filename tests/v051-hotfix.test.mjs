@@ -154,7 +154,7 @@ test('v0.5.1 wait() hint contract and mid-turn parked delta silencing', async ()
   const h = makeHarness('us-v051-hint-');
   try {
     const sw = h.rt.startSwarm({ coordinatorSessionId: 'c-2', repoRoot: h.dir, title: 'hints' });
-    const { workers: [w1] } = await h.rt.addWorkers('c-2', { name: 'w1', brief: 'Work.' });
+    const { workers: [w1] } = await h.rt.addWorkers('c-2', { name: 'w1', brief: 'Worker exercising wait hints and delta silencing.' });
     // Ensure board head > 0 so Pass since=N would have fired under v0.5.0
     await h.rt.post('c-2', { kind: 'brief', text: 'seed' });
 
@@ -218,7 +218,8 @@ test('v0.5.1 narrow TUI sidebar (26..37 cols), pinned right rails, resize, budge
   const toml = fs.readFileSync(path.join(ROOT, 'gui', 'plugin.toml'), 'utf8');
   const verMatch = toml.match(/^\s*version\s*=\s*"([^"]+)"/m);
   assert.ok(verMatch, 'gui/plugin.toml must declare version');
-  assert.equal(verMatch[1], pkg.version, 'gui/plugin.toml version must match package.json');
+  assert.equal(verMatch[1], '0.5.1', 'gui/plugin.toml stays frozen at 0.5.1 in v0.5.2 to preserve Desktop plugin_trust');
+  assert.equal(pkg.version, '0.5.2');
 
   const tuiCode = fs.readFileSync(path.join(ROOT, 'dist', 'tui.js'), 'utf8');
   assert.ok(Buffer.byteLength(tuiCode, 'utf8') <= 12_288);
@@ -412,7 +413,7 @@ test('v0.5.1 coordinator direct-write guard blocks write/edit/apply_patch until 
     await host.runToolBefore({ sessionID: 'c-cg', tool: 'read', args: { filePath: path.join(repoDir, 'index.html') } });
 
     // Non-git inherit worker lease check remains intact (distinct before/after objects)
-    const added = JSON.parse((await host.invokeTool('swarm', { action: 'add', name: 'web', brief: 'Build calculator.', workspace: 'inherit', leases: ['index.html'] }, { sessionID: 'c-cg' })).content);
+    const added = JSON.parse((await host.invokeTool('swarm', { action: 'add', name: 'web', brief: 'Build calculator inside index.html cleanly.', workspace: 'inherit', leases: ['index.html'] }, { sessionID: 'c-cg' })).content);
     assert.equal(added.ok, true);
     const wSid = added.workers[0].sessionId;
     await host.runToolBefore({ sessionID: wSid, tool: 'write', args: { filePath: path.join(repoDir, 'index.html') } });

@@ -8,7 +8,7 @@ import { createRuntime } from '../src/runtime.ts';
 import { openStore } from '../src/store.ts';
 import { defaultConfig } from '../src/config.ts';
 import { getRegistry } from '../src/registry.ts';
-import { COORDINATOR_ACTIVATION_HINT, COORDINATOR_CHARTER, isSwarmTaggedPart } from '../src/charter.ts';
+import { COORDINATOR_ACTIVATION_HINT, getCoordinatorCharter, isSwarmTaggedPart } from '../src/charter.ts';
 import { EPHEMERAL_META_KEY } from '../src/types.ts';
 import {
   createMockV2Host,
@@ -95,12 +95,13 @@ test('v0.2.0: coordinator charter lifecycle (active/paused/solo/stop/compaction)
     const sharedSys = [{ type: 'text', text: 'base' }];
     await host.runContextHook({ sessionID: 'coord-a', system: sharedSys, tools: { swarm: {} }, messages: [{ role: 'user', content: [{ type: 'text', text: 'go' }] }] });
     await host.runContextHook({ sessionID: 'coord-a', system: sharedSys, tools: { swarm: {} }, messages: [{ role: 'user', content: [{ type: 'text', text: 'go2' }] }] });
-    assert.equal(sharedSys.filter((s) => s.text === COORDINATOR_CHARTER).length, 1);
+    const activeCc = getCoordinatorCharter();
+    assert.equal(sharedSys.filter((s) => s.text === activeCc).length, 1);
 
     // Paused coordinator retains COORDINATOR_CHARTER
     await host.invokeCommand('swarm', 'pause', { sessionID: 'coord-a' });
     await host.runContextHook({ sessionID: 'coord-a', system: sharedSys, tools: { swarm: {} }, messages: [{ role: 'user', content: [{ type: 'text', text: 'paused' }] }] });
-    assert.equal(sharedSys.filter((s) => s.text === COORDINATOR_CHARTER).length, 1);
+    assert.equal(sharedSys.filter((s) => s.text === activeCc).length, 1);
     await host.invokeCommand('swarm', 'resume', { sessionID: 'coord-a' });
 
     // Compaction preserves COORDINATOR_CHARTER, skips standalone bigboyEphemeral user message (v0.5.1 guard), and preserves clone/strip rules
@@ -132,7 +133,7 @@ test('v0.2.0: coordinator charter lifecycle (active/paused/solo/stop/compaction)
     };
     const compEv = { sessionID: 'coord-a', system: sharedSys, messages: [mixedMsg, emptyAfterStrip] };
     await host.runCompactionHook(compEv);
-    assert.equal(sharedSys.filter((s) => s.text === COORDINATOR_CHARTER).length, 1, 'charter must survive compaction');
+    assert.equal(sharedSys.filter((s) => s.text === activeCc).length, 1, 'charter must survive compaction');
     assert.equal(compEv.messages.length, 1, 'only emptied ultraswarmEphemeral shell may be spliced');
     assert.strictEqual(compEv.messages[0], mixedMsg);
     assert.equal(mixedMsg.content.length, 1);
@@ -154,7 +155,7 @@ test('v0.2.0: coordinator charter lifecycle (active/paused/solo/stop/compaction)
     // Stopping swarm removes COORDINATOR_CHARTER on reused ev.system
     await host.invokeCommand('swarm', 'stop', { sessionID: 'coord-a' });
     await host.runContextHook({ sessionID: 'coord-a', system: sharedSys, tools: { swarm: {} }, messages: [{ role: 'user', content: [{ type: 'text', text: 'done' }] }] });
-    assert.equal(sharedSys.filter((s) => s.text === COORDINATOR_CHARTER).length, 0, 'unbound session must strip COORDINATOR_CHARTER');
+    assert.equal(sharedSys.filter((s) => s.text === activeCc).length, 0, 'unbound session must strip COORDINATOR_CHARTER');
   } finally {
     if (dispose) await dispose();
     host.closeAllSubscribers();
@@ -265,8 +266,8 @@ test('v0.2.0: barriers after_seq, unknown-target reject, cancel-prior, auto-park
     assert.equal(dryShardShort.ok, true);
     assert.equal(dryShardShort.hint, undefined, 'sharded tasks[] must skip short-brief hint');
 
-    // Brief < 40c hint (non-sharded) vs omitted when >= 40c
-    const addShort = parseRes(await host.invokeTool('swarm', { action: 'add', name: 'w1', brief: 'short brief' }, { sessionID: 'coord-r' }), 'addShort');
+    // Non-sharded writer brief 30..39c succeeds with <=100c hint; >=40c omits hint
+    const addShort = parseRes(await host.invokeTool('swarm', { action: 'add', name: 'w1', brief: 'Short thirty-one char brief ok.' }, { sessionID: 'coord-r' }), 'addShort');
     assert.equal(addShort.ok, true);
     assert.ok(addShort.hint && addShort.hint.length <= 100, 'short brief should emit <=100c hint');
     const w1 = addShort.workers[0];

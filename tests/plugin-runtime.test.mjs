@@ -6,7 +6,7 @@ import plugin, { setup } from '../src/index.ts';
 import { getRegistry, DB_FILENAME } from '../src/registry.ts';
 import { probeModels } from '../src/tools.ts';
 import { defaultConfig } from '../src/config.ts';
-import { WORKER_CHARTER } from '../src/charter.ts';
+import { getWorkerCharter } from '../src/charter.ts';
 import { EPHEMERAL_META_KEY, TOOL_NAMES } from '../src/types.ts';
 import {
   createMockV2Host,
@@ -190,10 +190,10 @@ test('plugin lifecycle: /swarm start, dry_run, sharding prefix, max_concurrent=3
     assert.equal(badReadLive.ok, false, 'escaping read_leases must fail live add without spawning (#91 #3)');
     assert.equal(host.calls.create.length, 2);
 
-    const add3 = parseCompactToolResult(await host.invokeTool('swarm', { action: 'add', name: 'ed', brief: 'edit a', leases: ['src/a.txt'], read_leases: ['src/b.txt'] }, { sessionID: 'coord-1' }), 'add3');
+    const add3 = parseCompactToolResult(await host.invokeTool('swarm', { action: 'add', name: 'ed', brief: 'Edit src/a.txt cleanly within your write lease and verify.', leases: ['src/a.txt'], read_leases: ['src/b.txt'] }, { sessionID: 'coord-1' }), 'add3');
     assert.equal(add3.ok, true);
     const ed = add3.workers[0];
-    const add4 = parseCompactToolResult(await host.invokeTool('swarm', { action: 'add', name: 'extra', brief: 'queued beyond max_concurrent' }, { sessionID: 'coord-1' }), 'add4');
+    const add4 = parseCompactToolResult(await host.invokeTool('swarm', { action: 'add', name: 'extra', brief: 'Queued beyond max_concurrent; wait until a slot opens.' }, { sessionID: 'coord-1' }), 'add4');
     assert.equal(add4.ok, true, 'v0.5.0 admits overflow workers as state=queued');
     assert.equal(add4.workers[0].state, 'queued');
 
@@ -221,7 +221,7 @@ test('plugin lifecycle: /swarm start, dry_run, sharding prefix, max_concurrent=3
     await host.runContextHook(wCtxEv);
     assert.equal('swarm' in wCtxEv.tools, false);
     assert.deepEqual(Object.keys(wCtxEv.tools).sort(), ['board_post', 'board_read', 'swarm_wait']);
-    assert.equal(wCtxEv.system.filter((s) => s.text === WORKER_CHARTER).length, 1);
+    assert.equal(wCtxEv.system.filter((s) => s.text === getWorkerCharter()).length, 1);
     assert.equal(wCtxEv.messages[1].content.filter((p) => p.metadata?.[EPHEMERAL_META_KEY] === true).length, 1, 'must replace prior ultraswarmEphemeral part');
     assert.ok(wCtxEv.messages[1].content.some((p) => p.metadata?.bigboyEphemeral === true), 'must preserve bigboyEphemeral');
     assert.equal(wCtxEv.messages[0].content.length, 1, 'must leave earlier messages untouched');
@@ -396,7 +396,7 @@ test('plugin runtime: worktree session.move fallback, read_only, budget 80%/100%
 
     // Worktree spawn with ignoreLocationOnCreate triggers session.move fallback, passes location+model, & mentions node_modules
     const addWt = parseCompactToolResult(await host.invokeTool('swarm', {
-      action: 'add', name: 'wt1', brief: 'work in tree', workspace: 'worktree', leases: ['src/a.txt'],
+      action: 'add', name: 'wt1', brief: 'Work cleanly inside the isolated git worktree branch.', workspace: 'worktree', leases: ['src/a.txt'],
       model: 'opencode-go/deepseek-v4.1-flash',
     }, { sessionID: 'coord-2' }), 'addWt');
     assert.equal(addWt.ok, true);
@@ -501,7 +501,7 @@ test('plugin runtime: worktree session.move fallback, read_only, budget 80%/100%
     hostNoMove.seedSession({ id: 'coord-3', directory: repo.dir });
     await hostNoMove.invokeCommand('swarm', 'fail closed wt', { sessionID: 'coord-3' });
     const blockedWt = parseCompactToolResult(await hostNoMove.invokeTool('swarm', {
-      action: 'add', name: 'wtbad', brief: 'must rollback', workspace: 'worktree', leases: ['src/a.txt'],
+      action: 'add', name: 'wtbad', brief: 'Worktree rollback test brief exceeding thirty chars.', workspace: 'worktree', leases: ['src/a.txt'],
     }, { sessionID: 'coord-3' }), 'blockedWt');
     assert.equal(blockedWt.ok, false);
     assert.match(blockedWt.reason || blockedWt.error || '', /session\.move/);

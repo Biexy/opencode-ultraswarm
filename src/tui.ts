@@ -152,7 +152,7 @@ export async function setup(ctx: any): Promise<() => Promise<void>> {
         else setUS((v: { open: boolean; settled: boolean; post: boolean }) => ({ ...v, [k]: !v[k] }))
       })
       const rt = el("box", { flexDirection: "column", width: "100%", minWidth: 0 })
-      setProp(rt, "onSizeChange", () => { if (dead) return; const w = nP((rt as P).width); if (w && w !== bW()) setBW(w) })
+      setProp(rt, "onSizeChange", (e?: any) => { if (dead) return; const w = nP(e?.width) || nP((rt as P).width); if (w && w !== bW()) setBW(w) })
       insert(rt, () => {
         const sid = typeof props?.sessionID === "function" ? props.sessionID() : props?.sessionID
         aS = sid ?? ""
@@ -197,7 +197,7 @@ export async function setup(ctx: any): Promise<() => Promise<void>> {
           const pN0 = pN && W - (sL ? 10 + sL : 9) - ct.length >= sz(pS) + (sL ? 0 : 2) ? pN : 0
           const gH = s0.status === PS ? "◐" : "●", sF = `${gH} ${s0.status}${sg ? ` ${sg}` : ""}`
           const sA = W - (sL ? 10 + sL : 9) - ct.length - (pN0 ? sz(pS) : 0)
-          const sX = sA < 1 ? "" : sw(sF) <= sA ? sF : sg && sw(`${gH} ${sg}`) <= sA ? `${gH} ${sg}` : clp(sL ? `${gH} ${s0.status}` : sF, sA)
+          const sX = sA < 1 ? "" : sw(sF) <= sA ? sF : sg && sw(`${gH} ${sg}`) <= sA ? `${gH} ${sg}` : clp(sg ? `${gH} ${sg}` : sL ? `${gH} ${s0.status}` : sF, sA)
           const sB = sL > 0 && el("box", { flexDirection: "row", ...FL, ...(sX && sw(sX) < sA ? P1 : {}) }, pG && tx(pG, pE ? cE : cW, FX), bt && tx(" · ", cM, FX), uS0 && tx(uS0, cW, FX))
           hd = rw(
             { onMouseDown: tF("open") }, tx(op ? "▾" : "▸", t0?.base, FX), tx("Swarm", t0?.base, BD),
@@ -216,7 +216,7 @@ export async function setup(ctx: any): Promise<() => Promise<void>> {
         const qT = qL ? (bA - qL.length - 3 >= 14 ? `· ${qL}` : bA - qL.length - 1 >= 14 ? qL : "") : ""
         const bu = rw(
           P2, el("box", H, fl && tx("━".repeat(fl), pc >= 100 ? cE : pc >= 80 ? cW : cI), fl < 4 && tx("─".repeat(4 - fl), cM)),
-          tx(clp(`${mn}/${s0.maxMinutes}m · ${fT(s0.tokensUsed)}`, Math.max(1, bA - sz(qT))), cM, SR), uT && tx(uT, cW, FX), bT && tx(bT, cI, FX), qT && tx(qT, cM, FX),
+          tx(clp(`${mn}/${s0.maxMinutes}m · ${fT(s0.tokensUsed)}`, Math.max(1, bA - sz(qT))).replace(/[ ·]+…$/, "…"), cM, SR), uT && tx(uT, cW, FX), bT && tx(bT, cI, FX), qT && tx(qT, cM, FX),
         )
         const bx = sp.barrierTargets?.length ? fB(sp.barrierTargets, W - 8) : ""
         const br = bx ? rw(P2, tx("wait:", cM, FX), tx(bx, cI, FL)) : 0

@@ -1,4 +1,4 @@
-import { COORDINATOR_ACTIVATION_HINT } from "./charter.ts"
+import { COORDINATOR_ACTIVATION_HINT, readPlaybookSection } from "./charter.ts"
 import type { StatusPayload, UnmergedWorktree } from "./tools.ts"
 import type { CheckpointRecord, DoctorReport, MergeMode, SwarmRecord, UiSnapshotInput, V2Context } from "./types.ts"
 
@@ -23,7 +23,7 @@ export type ParsedSwarmCommand =
 export interface SwarmCommandDeps {
   ctx: V2Context; getRepoRoot?: () => S; isActive?: (s: S) => B; hasActiveClient?: () => B
   notify?: (t: S, v: NotifyVariant, s: S) => M<B>
-  startSwarm: (s: S, i: { task: S; repoRoot?: S; title?: S; recipe?: S }) => M<SwarmRecord | { swarm: SwarmRecord; created?: B; spawned?: S[] }>
+  startSwarm: (s: S, i: { task: S; repoRoot?: S; title?: S; recipe?: S }) => M<SwarmRecord | { swarm: SwarmRecord; created?: B; spawned?: S[]; repoSnapshot?: S }>
   getStatus: F<StatusPayload | null>; stopSwarm: (s: S, f?: B) => M<{ stopped: B; unmerged?: UnmergedWorktree[] }>
   getBoard?: (s: S, i: { limit: N; worker?: S; since?: N }) => M<UiSnapshotInput | null>
   getDiff?: (s: S, n: S, sv?: B) => M<DiffCommandReply>
@@ -170,8 +170,10 @@ const fSS = (sn: StatusPayload, n0 = Date.now()): S => {
   const { swarm: s, workers: ws } = sn, m = MT.max(0, MT.round((n0 - s.createdAt) / 6e4)), st = (x: S, r?: S | null) => (x === "paused" && r ? `${x}:${r}` : x)
   const cu = s.costUsd.toFixed(3), c = s.maxCostUsd !== null ? ` cost=$${cu}/$${s.maxCostUsd}` : s.costUsd > 0 ? ` cost=$${cu}` : ""
   const bs = ln(sn.barriers) ? ` | Barriers (${ln(sn.barriers)}): ${sn.barriers!.map((b) => `${b.waiter}->[${b.waitFor}]`).join(", ")}` : ""
-  const wR = (w: StatusPayload["workers"][N]) =>
-    `  - ${w.name} [${st(w.state, w.pauseReason)}] ws=${w.workspace === "worktree" ? `worktree:${w.mergedAt ? "merged" : "unmerged"}` : w.workspace} model=${w.model ?? "default"} turns=${w.turnsUsed} read=#${w.lastReadSeq}`
+  const wR = (w: StatusPayload["workers"][N]) => {
+    const rL = w.roleLabel ? ` (${w.roleLabel})` : "", ws = w.workspace === "worktree" ? `worktree:${w.mergedAt ? "merged" : "unmerged"}` : w.workspace
+    return `  - ${w.name}${rL} [${st(w.state, w.pauseReason)}] ws=${ws} model=${w.model ?? "default"} turns=${w.turnsUsed} read=#${w.lastReadSeq}`
+  }
   return jn([
     `Swarm ${s.id} [${st(s.status, s.pauseReason)}]${qt(s.title)} | head=#${sn.head}`,
     `Budget: ${m}/${s.maxMinutes}m | tokens=${s.tokensUsed}/${s.maxTokens} | turns=${s.turnsUsed}${c}`,
@@ -241,9 +243,9 @@ export function createSwarmCommand(d: SwarmCommandDeps) {
             const sn = await d.getStatus(s); if (!sn) return [NOA, WN]
             const tg = (sn.unmerged ?? sn.workers.filter((w) => w.worktreePath && !w.mergedAt && w.state !== "killed")).map((w) => w.name)
             if (!ln(tg)) return ["No unmerged worktrees."]
-            const ok: S[] = [], bd: S[] = []
-            for (const n of tg) { const r = await mw(s, n, p.mode); (r.ok ? ok : bd).push(`  - ${rz(fM(n, r)[0], /\n/g, " — ")}`) }
-            return [jn([`Merge --all (${p.mode}): ${ln(ok)}/${ln(tg)} ok${ln(bd) ? `, ${ln(bd)} blocked` : ""}:`, ...ok, ...bd]), ln(bd) ? WN : p.mode === "check" ? IF : OK]
+            const r: any = await mw(s, "all", p.mode), ms = iA(r?.mergedWorkers) ? r.mergedWorkers : []
+            if (r?.ok) return [jn([`Merge --all (${p.mode}): ${ln(ms) || ln(tg)}/${ln(tg)} ok:`, ...tg.map((n) => `  - ${n}`)]), p.mode === "check" ? IF : OK]
+            return [bK(`Merge --all (${p.mode})`, r?.reason ?? (r?.failed?.map?.((x: any) => x?.name ?? x).join(",") || "failed"), r?.hint)[0], WN]
           }
           case "models": {
             const rs = await gt("listModels")(s); if (!ln(rs)) return ["No models."]
@@ -299,8 +301,9 @@ export function createSwarmCommand(d: SwarmCommandDeps) {
           case "start": {
             const tt = p.task ? aT(p.task) : "", rs: any = await d.startSwarm(s, { task: p.task, repoRoot: d.getRepoRoot?.(), ...(tt && { title: tt }), ...(p.recipe && { recipe: p.recipe }) })
             const sw = rs.swarm ?? rs, cr = rs.created !== false, sp = ln(rs.spawned) ? ` (${ln(rs.spawned)}w)` : "", bd = p.task || `Run recipe ${p.recipe ?? sw.title}`
-            if (d.hasActiveClient?.()) { try { await d.notify?.(`Swarm ${sw.id} (${cr ? "started" : "active"})${sp}: ${sw.title || tt}`, OK, s) } catch {}; return em(d.ctx, s, bd, true) }
-            return em(d.ctx, s, `${COORDINATOR_ACTIVATION_HINT}\n\nSwarm ${sw.id} (${cr ? "started" : "already active"})${sp}.\nTask:\n${bd}`, true)
+            const hd = cr ? jn([rs.repoSnapshot, readPlaybookSection("turn0")], "\n\n") : ""
+            if (d.hasActiveClient?.()) { try { await d.notify?.(`Swarm ${sw.id} (${cr ? "started" : "active"})${sp}: ${sw.title || tt}`, OK, s) } catch {}; return em(d.ctx, s, hd ? `${hd}\n\n${bd}` : bd, true) }
+            return em(d.ctx, s, `${COORDINATOR_ACTIVATION_HINT}\n\n${hd ? `${hd}\n\n` : ""}Swarm ${sw.id} (${cr ? "started" : "already active"})${sp}.\nTask:\n${bd}`, true)
           }
         }
       }

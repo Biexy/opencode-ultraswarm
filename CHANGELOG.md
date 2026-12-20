@@ -4,6 +4,26 @@ All notable changes to `opencode-ultraswarm` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-20 — Swarm Director
+
+### Added
+
+- **Externalized plain-English charters (`docs/PLAYBOOK.md`, `src/charter.ts`, `0 B` bundle cost):** added `## director-charter`, `## worker-charter`, and `## turn0` sections loaded lazily and cached via `import.meta.url` (with inline `CC`/`WC` fallback, verbatim `CAH`, and `<=8000c`/`<=3200c` loader caps).
+- **Turn-0 repo snapshot & `## turn0` scoping (`src/index.ts`, `src/commands.ts`):** Turn-1 activation appends a compact 1-line `Repo:` snapshot (`git`, `branch`, `dirty`, `default_ws`, `top[<=12]`) plus `## turn0` below verbatim `CAH` in the user prompt (never in `event.system`, preserving KV-cache prefix and `0` `setup()` cost).
+- **Specialist `roleLabel` (`src/types.ts`, `src/runtime.ts`, `src/commands.ts`, `src/rpc.ts`):** optional `roleLabel` (with `role`/`role_label` synonym normalization) rendered in worker brief headers, `Mode: read-only (${roleLabel})`, and `/swarm status` while keeping `SCHEMA_VERSION = 5` and locking `metadata.ultraswarm.role` to `"worker"|"coordinator"`.
+- **Atomic `workers[]` wave spawning & zero-plumbing ergos (`src/tools.ts`, `src/index.ts`, `src/runtime.ts`):** one-call `swarm({ action: "add", workers })` DAG launch with 1-pass validation, base+shard topo-sort, serialized same-file `depends_on` support, and rollback; auto `workspace` default (`inherit` for `read_only`/lease-less/non-git, `worktree` for git writers); `read_only` `shard_leases`; `<30c` non-`read_only` non-`tasks[]` writer stub floor; `wait_for: "all"` (with `waiting_on`); `merge({ name: "all" } | { all: true })` default `"squash"` fail-closed 2-pass topo-order; `kill({ name: "all" } | { all: true })`; and non-git `-r feature|bugfix` `inherit` auto-fallback (without mutating `BUILTIN_RECIPES`).
+- **Build-injected version `PV` (`scripts/build.mjs`, `src/registry.ts`):** injects `__USW_VER__` via Bun two-arg `--define` so `/swarm doctor` always matches `package.json` (`0.5.2`).
+
+### Changed
+
+- **Bundle caps & frozen `gui/`:** raised `MAX_INDEX_BYTES` to `196,608` (`192 KB`; `dist/index.js` `~192 KB`, `dist/tui.js` `~11.8 KB` / `12 KB` cap, built on CI; exact bytes vary slightly by platform) and `MAX_SRC_NON_WS_BYTES` to `262,144` (`256 KB`). Kept `gui/plugin.toml` and `gui/init.js` byte-identical at `0.5.1` to preserve OpenCode Desktop `plugin_trust` with zero re-approval popups.
+- **Tool schema & self-healing hints (`src/tools.ts`, `src/runtime.ts`, `src/index.ts`):** canonical `roleLabel` with pre-validation synonym normalization (keeping `additionalProperties: false`), `a.name || a.agent` fallback on `kill`/`merge`/`model`, `@`/lowercase slug normalization, `queued:` returned on `add`, and crisp next-step error/barrier hints.
+- **Responsive narrow TUI polishes (`src/tui.ts`):** `onSizeChange` reads numeric `e?.width`, narrow `W=26` headers prefer `◐ int` over `◐ p…`, and budget rows strip trailing ` ·` before `…`.
+
+### Fixed
+
+- **Park, spin-breaker & failover edge cases (`src/runtime.ts`, `src/charter.ts`, `src/registry.ts`):** added worker 3-strike `swarm_wait` spin-breaker parity, immediate `parked: true` nudge on same-turn `board_read`/`status`, `dl(cw, id); cPk(id)` on mid-turn unpark, `read_only` Wave-2 verifier unblock for satisfied `depends_on` upstream write leases, mixed-queued `wait_for: "all"` `after_seq` fix, `|parked` delta tag, `Post-compaction:` ahead of `Roster:`, `canInjectDelta` gating (no consumed `cm`/`rec` on skipped non-user tails), `#629` `R4`/`R6` deferred-switch failover + `dl(si)` in `ps()`, filtered `*_OK` entries (e.g. `SALVAGE_OK`) out of `last_errors`, and removed duplicate `execution.succeeded` `onTurnEnd`.
+
 ## [0.5.1] - 2026-12-20
 
 ### Fixed
@@ -50,6 +70,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Zero-dependency OpenCode v2 multi-agent swarm plugin with shared SQLite message board, non-blocking `@mention` wakeups, atomic file-ownership leases, opt-in git worktree isolation, hardened merge gate, `37`-col TUI sidebar, and `/swarm` operator commands.
 
+[0.5.2]: https://github.com/Biexy/opencode-ultraswarm/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/Biexy/opencode-ultraswarm/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Biexy/opencode-ultraswarm/compare/v0.3.0...v0.5.0
 [0.3.0]: https://github.com/Biexy/opencode-ultraswarm/releases/tag/v0.3.0

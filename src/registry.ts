@@ -19,7 +19,10 @@ import { batchDeleteRefs, inspectWorktree, removeWorktree, sweepOrphanWorktrees,
 
 type S = string; type N = number; type B = boolean; type U = unknown; type R = Record<S, U>
 const [DO, PE, HY] = "DB_OPEN_CORRUPT,PUMP_ERR,hydrate".split(",") as [DiagCode, DiagCode, S]
-const DBF = "swarm.db", CTL = 6e5, PV = "0.5.0", NO = "network_offline", C0 = "coordinator", K0 = "worker", O = Object, P0 = Promise, J = JSON
+const DBF = "swarm.db", CTL = 6e5, NO = "network_offline", C0 = "coordinator", K0 = "worker", O = Object, P0 = Promise, J = JSON
+const PV = typeof __USW_VER__ === "string" ? __USW_VER__ : (() => {
+  try { return J.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version } catch { return "0.5.2" }
+})()
 const pr = process, WIN = pr.platform === "win32", rpN = fs.realpathSync.native ?? fs.realpathSync
 const ex = fs.existsSync, nw = Date.now, rn = Math.round, mx = Math.max, oF = O.fromEntries, oa = O.assign
 const M = <K = S, V = any>() => new Map<K, V>(), Z = <T = S>() => new Set<T>()
@@ -389,7 +392,7 @@ export class SwarmRegistry implements RegistrySymbolApi {
       })),
       registry: { instances: t.instances.size, sessions: t.sessions.size, callers: t.callers.size, diff_cache: t.diffCache.size, rpc_timers: t.rpcTimers.size, busy: rd?.busy ?? 0 },
       counters: oF(CK.map((k) => [k, t.counters[k] + (rc[k] ?? 0)])) as unknown as DoctorCounters,
-      last_errors: [...t.diagRing, ...(rd?.lastErrors ?? [])].map((e) => mD(e.code, e.op, e, n0)).sort((a, b) => (a.age_s ?? 0) - (b.age_s ?? 0)).slice(0, 16),
+      last_errors: [...t.diagRing, ...(rd?.lastErrors ?? [])].filter((e) => !e.code.endsWith("_OK")).map((e) => mD(e.code, e.op, e, n0)).sort((a, b) => (a.age_s ?? 0) - (b.age_s ?? 0)).slice(0, 16),
     }
     return { report, pruned: { locks: P ? lk.stale : 0, wt: pW, refs: pR, wal: pL } }
   }

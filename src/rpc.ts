@@ -8,7 +8,7 @@ export const SWARM_RPC_ID = "ultraswarm.v1"
 export interface RpcWorker {
   name: string; sessionId: string; state: string; model: string | null; turnsUsed: number
   workspace: string; mergedAt?: number | null; pauseReason?: PauseReasonValue | null
-  turns?: number; ws?: WorkspaceMode | (string & {}); readOnly?: boolean; salvageRef?: string | null; baseRef?: string | null; deps?: string[]
+  turns?: number; ws?: WorkspaceMode | (string & {}); readOnly?: boolean; roleLabel?: string | null; salvageRef?: string | null; baseRef?: string | null; deps?: string[]
 }
 export type RpcClientKind = "tui" | "gui"
 export interface RpcClientInput { client?: RpcClientKind; clientId?: string }
