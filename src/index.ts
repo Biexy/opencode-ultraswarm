@@ -1,6 +1,3 @@
-import { execFile } from "node:child_process"
-import fs from "node:fs"
-import { join as pj, resolve } from "node:path"
 import { readBoard } from "./board.ts"
 import {
   COORDINATOR_CHARTER, WORKER_CHARTER, canInjectDelta as cID, ensureCoordinatorCharter, ensureWorkerCharter,
@@ -13,7 +10,9 @@ import { checkFileAccess, heartbeatLeases, pathsOverlap as pOv } from "./leases.
 import { getRegistry, type InstanceSlot } from "./registry.ts"
 import { buildBoardSnapshot, SWARM_RPC, type RpcSnapshot, type RpcWorker } from "./rpc.ts"
 import { createRuntime, parseModelSpec, type SwarmRuntime } from "./runtime.ts"
-import { isInsideRealRoot as iIR, isValidWorkerName as vWN, normalizeRelPath as nRp, WORKER_NAME_RE as WNR } from "./security.ts"
+import {
+  execFile, fs, GIT_RO_ENV, isInsideRealRoot as iIR, isValidWorkerName as vWN, normalizeRelPath as nRp, path, WORKER_NAME_RE as WNR,
+} from "./security.ts"
 import { capSet } from "./store.ts"
 import { createSwarmTools, type StatusPayload } from "./tools.ts"
 import {
@@ -26,6 +25,7 @@ import { tryGitHead, worktreeDiffStat, worktreesRoot } from "./worktree.ts"
 type S = string; type N = number; type B = boolean; type U = unknown; type R = Record<S, U>
 const [NAS, INH, KL, CH, RD, PB] = "no active swarm|inherit|killed|changed|read|post @coordinator [blocker]".split("|")
 const O = Object, U0 = undefined, WK = "worktree", ST = "stopped", CO = "coordinator", W = "worker", oK = { ok: true as const }, NA = "unavailable"
+const { join: pj, resolve } = path, iN = Number.isInteger
 const iS = (v: U): v is S => typeof v === "string", iF = (v: U) => typeof v === "function", iA = Array.isArray
 const oJ = (v: U): v is R => !!(v && typeof v === "object" && !iA(v)), ts = (v: U) => (iS(v) ? v.trim() : ""), lo = (v: U) => ts(v).toLowerCase()
 const er = (m: S): never => { throw new Error(m) }
@@ -64,7 +64,8 @@ const RR = /^[a-z0-9][a-z0-9_-]{0,31}$/i, sL = (v: U, n: N) => ts(v).slice(0, n)
 const clN = (v: U) => lo(v).replace(/^@/, "")
 const sA = (v: U, l = 0) => (iA(v) ? v.map((x) => (l ? clN(x) : ts(x))).filter(Boolean) : [])
 const exS = (w: { name: S; tasks?: readonly S[]; n?: N }) => {
-  const tn = w.tasks?.length ?? 0, n = tn || w.n || 1
+  const tn = w.tasks?.length ?? 0, n = tn || (w.n ?? 1)
+  if (tn > 64 || !iN(n) || n < 1 || n > 64) er(`bad n/tasks: ${w.name}`)
   return n > 1 || tn ? Array.from({ length: n }, (_, k) => `${w.name}-${k + 1}`) : [w.name]
 }
 const tSort = <T extends { name: S; dependsOn?: readonly S[]; tasks?: readonly S[]; n?: N }>(items: readonly T[], ex?: ReadonlySet<S>, f?: (m: S) => never) => {
@@ -91,7 +92,7 @@ const gRS = async (rr: S, dd: S, hasGit: B) => {
   if (hasGit) {
     const out = await new Promise<S>((res) => execFile(
       "git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "-b", "--untracked-files=no"],
-      { cwd: rr, timeout: 1500, windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } },
+      { cwd: rr, timeout: 1500, windowsHide: true, env: { ...process.env, ...GIT_RO_ENV } },
       (e, o) => res(e ? "" : `${o || ""}`),
     ))
     const ls = out.split(/\r?\n/).filter(Boolean)
@@ -159,7 +160,8 @@ const mR = (sw: SwarmRecord, ws: readonly WorkerRecord[], head: N, budgetPct: N,
     swarm: { id, title, status, coordinatorSessionId, createdAt, maxMinutes, tokensUsed, maxTokens, turnsUsed, ...op0({ pauseReason, pausedAt }), ...eM },
     head, budgetPct, barriers, barrierTargets, unmerged,
     workers: ws.map(({ name, sessionId = "", state, model = null, turnsUsed: t, workspace: w, mergedAt = null, pauseReason: p = null, readOnly, roleLabel, salvageRef, baseRef, deps }): RpcWorker => ({
-      name, sessionId, state, model, turnsUsed: t, turns: t, workspace: w, ws: w, mergedAt, pauseReason: p, ...op0({ readOnly, roleLabel, salvageRef, baseRef, deps: deps?.length && deps }),
+      name, sessionId: !sessionId || sessionId.startsWith("queued:") ? "" : sessionId, state, model, turnsUsed: t, turns: t,
+      workspace: w, ws: w, mergedAt, pauseReason: p, ...op0({ readOnly, roleLabel, salvageRef, baseRef, deps: deps?.length && deps }),
     })),
     clockPaused: !!(ex.clockPaused ?? sw.clockPaused ?? status !== "active"), settled: s, settledCount: s,
     ...(pT > 0 && { planDone: pD, planTotal: pT, ...op0({ planView: aP && pv }) }),
@@ -284,7 +286,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
     const w = lo(w0)
     return WNR.test(w) ? qR(i, "getWorkerDiff", [w, !!sv], { worker: w }, "diff") as Promise<DiffCommandReply> : { ok: false, worker: w, diff: "", error: "invalid worker" }
   }
-  const gp = async (i: S, q0: U) => (Number.isInteger(q0) && (q0 as N) > 0 ? qR(i, "getSpoolMessage", q0, { seq: q0 }, "body") : { ok: false, seq: 0, body: "", error: "invalid seq" })
+  const gp = async (i: S, q0: U) => (iN(q0) && (q0 as N) > 0 ? qR(i, "getSpoolMessage", q0, { seq: q0 }, "body") : { ok: false, seq: 0, body: "", error: "invalid seq" })
   const sh = {
     ctx: { get model() { return gC().model }, get session() { return gC().session } } as V2Context, getStatus: gSt,
     killWorker: (i: S, n: S, f?: B) => wD(i, "killWorker", n, KL, f), mergeWorker: wF("merge") as (i: S, n: S, m: MergeMode, g?: S) => any,
@@ -350,6 +352,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
         for (const x of rw) {
           if (!oJ(x)) return fE("wave item must be object")
           const n = clN(x.name), br = ts(x.brief), ro0 = (x.readOnly ?? x.read_only) === true, tk = iA(x.tasks) ? x.tasks : U0
+          if ((x.n !== U0 && (typeof x.n !== "number" || !iN(x.n) || x.n < 1 || x.n > 64)) || (tk && tk.length > 64)) return fE(`bad n/tasks for ${n}`)
           const dp = sA(x.dependsOn ?? x.depends_on, 1), sls = exS({ name: n, tasks: tk, n: x.n })
           if (!vWN(n) || sls.some((s) => !vWN(s))) return fE(`invalid worker name: ${x.name}`)
           for (const s of sls) { if (ex.has(s) || se.has(s)) return fE(`worker exists: ${s}`); se.add(s); aS.push(s) }
@@ -462,8 +465,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   })
   await H(ctx.tool, "execute.after", (ev: R) => {
     const i = cI(ev), b = G(i); if (b?.role !== W) return; const x = wb(i, b), t = nt(ev), si = gS(b); if (pl(x, t)) return
-    const tm = nw(); hb(x, tm)
-    x.st.run("UPDATE workers SET last_activity_at=?,updated_at=? WHERE swarm_id=? AND name=?", tm, tm, si, b.name)
+    hb(x, nw()); rs(x.s).noteActivity?.(i)
     b.worktreePath && !BT.test(t) && bD(D(x.s), si)
   })
   let dn = 0

@@ -25,7 +25,8 @@ export interface SwarmToolDeps {
   postMessage: F<{ text: S; kind?: Mk; replyTo?: N }>; readBoard: F<Ra>; wait: F<{ since?: N; mentionsOnly?: B; waitFor?: S[] }>
 }
 
-const iA = Array.isArray, iO = (v: U): v is R => !!(v && typeof v === "object" && !iA(v)), iS = (v: U): v is S => typeof v === "string", jS = JSON.stringify, U0 = undefined, N0 = null
+const O = Object, BP = /^(?:__proto__|constructor|prototype)$/, iA = Array.isArray
+const iO = (v: U): v is R => !!(v && typeof v === "object" && !iA(v)), iS = (v: U): v is S => typeof v === "string", jS = JSON.stringify, U0 = undefined, N0 = null
 const TY: Record<S, JsonSchema["type"]> = { b: "boolean", o: "object", s: "string", i: "integer", a: "array" }
 const tr = (v: U) => (iS(v) ? v.trim() : ""), er = (error: S): Vr => ({ content: jS({ ok: false, error }), metadata: { error: true } }), em = (e: U) => (e instanceof Error ? e.message : String(e))
 const ok = (d: U): Vr => {
@@ -43,8 +44,9 @@ const vI = (s: JsonSchema, v: U, p = "input"): S | null => {
   if (t === "object") {
     if (!iO(v)) return m("not object")
     for (const k of s.required ?? []) if (v[k] === U0) return `${p}.${k} required`
-    for (const [k, vl] of Object.entries(v)) if (vl !== U0) {
-      const sb = s.properties?.[k], r = sb ? vI(sb, vl, `${p}.${k}`) : s.additionalProperties === false ? `unknown ${p}.${k}; valid: ${Object.keys(s.properties ?? {}).slice(0, 8).join(",")}` : N0
+    for (const [k, vl] of O.entries(v)) if (vl !== U0) {
+      const sp = s.properties, sb = sp && O.hasOwn(sp, k) ? sp[k] : U0
+      const r = sb ? vI(sb, vl, `${p}.${k}`) : s.additionalProperties === false ? `unknown ${p}.${k}; valid: ${O.keys(sp ?? {}).slice(0, 8).join(",")}` : N0
       if (r) return r
     }
     return N0
@@ -103,11 +105,12 @@ const SYN: Record<ToolName, Record<S, S>> = {
   board_read: {},
 }
 const normA = (nm: ToolName, o: R): R => {
-  const mp = SYN[nm]; if (!iO(o) || !Object.keys(mp).length) return o
+  const mp = SYN[nm]; if (!iO(o) || !O.keys(mp).length) return o
   const r: R = {}
-  for (const [k, v] of Object.entries(o)) {
-    const ck = mp[k] ?? k
-    if (ck === k || r[ck] === U0) r[ck] = k === "workers" && iA(v) ? v.map((w) => (iO(w) ? normA(nm, w) : w)) : v
+  for (const [k, v] of O.entries(o)) {
+    if (BP.test(k)) throw new Error(`bad key: ${k}`)
+    const ck = O.hasOwn(mp, k) ? mp[k] : k
+    if (ck === k || !O.hasOwn(r, ck)) r[ck] = k === "workers" && iA(v) ? v.map((w) => (iO(w) ? normA(nm, w) : w)) : v
   }
   return r
 }
@@ -132,8 +135,7 @@ const wr = (name: ToolName, d0: S, fn: (s: S, a: Ra, c: Vc) => Promise<Vr>): Vd 
   name, description: d0, input: SC[name] as U as R, options: { codemode: false },
   async execute(rw, c) {
     const s = tr(c?.sessionID); if (!s) return er("missing sessionID")
-    const a = normA(name, (rw ?? {}) as R) as Ra, ve = vI(SC[name], a); if (ve) return er(ve)
-    try { return await fn(s, a, c) } catch (e) { return er(em(e)) }
+    try { const a = normA(name, (rw ?? {}) as R) as Ra, ve = vI(SC[name], a); return ve ? er(ve) : await fn(s, a, c) } catch (e) { return er(em(e)) }
   },
 })
 

@@ -4,6 +4,19 @@ All notable changes to `opencode-ultraswarm` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.3] - 2026-12-20
+
+### Changed
+
+- **Shared `node:*` builtins & helper dedup (`src/security.ts` + callers):** consolidated shared `node:*` imports (`30 -> 8`) and exported `GIT_RO_ENV`, `realpathNative`, `renameRetry` (`Atomics.wait`), and `sliceUtf8` across `board`, `worktree`, `config`, `store`, `charter`, `registry`, `runtime`, and `index`, bringing `dist/index.js` to `~191.6 KB` (`192 KB` cap, `374 B` headroom; `gui/` byte-identical at `0.5.1`).
+- **Honest `0t` TUI turn display (`src/tui.ts`):** removed the `+1` offset on `working` workers so `0`-step/stuck workers accurately show `0t` (`dist/tui.js` `~11.8 KB` / `12 KB` cap).
+
+### Fixed
+
+- **3-stage self-healing watchdog & `5s` zombie guard (`src/runtime.ts`, `src/index.ts`):** Stage 1 sends a `resume: false` steer nudge (`nudge_count = 1`); Stage 2 (`min(d0, 90s)`) executes a silent active socket reset (`si` marker, `state = "waiting", dirty = 1`, `wait_since` advanced so Turn-1 briefs are never re-sent, wakes with `"stream reset; continue or post [blocker]"` even on empty unread boards, barrier/`depends_on` preserved, `0` `barrier_broken`); Stage 3 (`min(d0, 90s)`) pauses fail-closed (`paused:stalled` + salvage). `nudge_count = 0` now resets only on real progress (`step.ended`, `execute.after -> noteActivity` while `working`, or revival) instead of `execution.started`, and `execution.started` rejects delayed zombie starts outside `<5s` after `interrupted`/`stalled`.
+- **Eliminated `queued:` click HTTP `400` spam (`src/index.ts`, `src/tui.ts`):** `mR` strips `queued:` sentinel IDs to `""` (fixing both TUI and OpenCode Desktop with `0` `gui/` edits), and `src/tui.ts` gates `onMouseUp` navigation on `sessionId.startsWith("ses")`.
+- **Shard bounds & prototype-pollution hardening (`src/index.ts`, `src/tools.ts`):** validates integer `n` in `1..64` and `tasks.length <= 64` before `exS` shard expansion (blocking `n: 250000` / non-int / `tasks > 64` DoS in `O(1)`), and enforces `Object.hasOwn` plus explicit `__proto__`/`constructor`/`prototype` rejection in `vI` and `normA` (top-level and inside `workers[]`).
+
 ## [0.5.2] - 2026-12-20 — Swarm Director
 
 ### Added
@@ -70,6 +83,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Zero-dependency OpenCode v2 multi-agent swarm plugin with shared SQLite message board, non-blocking `@mention` wakeups, atomic file-ownership leases, opt-in git worktree isolation, hardened merge gate, `37`-col TUI sidebar, and `/swarm` operator commands.
 
+[0.5.3]: https://github.com/Biexy/opencode-ultraswarm/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/Biexy/opencode-ultraswarm/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/Biexy/opencode-ultraswarm/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Biexy/opencode-ultraswarm/compare/v0.3.0...v0.5.0

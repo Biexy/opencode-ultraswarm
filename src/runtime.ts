@@ -1,13 +1,10 @@
-import crypto from "node:crypto"
-import fs from "node:fs"
-import path from "node:path"
 import { postMessage as pMg, readBoard as rBd, type BoardReadItem, type ReadBoardResult } from "./board.ts"
 import { formatBoardFrame as fBF, formatWakeupDelta as fWD, formatWorkerInitPrompt as fWI, sliceUtf8 as sU8 } from "./charter.ts"
 import { acquireLeases as aLs, heartbeatLeases as hLs, listHolderWritePaths as lHW, listLeases as lLs, pathsOverlap as pOv, pruneExpiredLeases as pEL, releaseLeases as rLs } from "./leases.ts"
 import { expandPoolTargets as xP0, inferMessageKind as iMK, mentionKeysFor as mK, parseMentions as pMn } from "./mentions.ts"
 import { applyPolicyRedact as aPR, checkPolicyCanSpawn as cPS, getSwarmPolicies as gSP, isSessionHalted as iSH, notifyPolicySpawn as nPS } from "./policy.ts"
 import type { RpcControlInput as Rci, RpcControlResult as Rcr } from "./rpc.ts"
-import { assertValidWorkerName as aVN, normalizeRelPath as nRp, redactSecrets as rSc } from "./security.ts"
+import { assertValidWorkerName as aVN, crypto, fs, normalizeRelPath as nRp, path, redactSecrets as rSc } from "./security.ts"
 import { capSet as cS0, pruneFinishedSwarms as pFS, shiftSwarmClock as sSC, type SwarmStore } from "./store.ts"
 import type {
   BarrierRecord as Br, CallerContext as Cc, CheckpointRecord as Ck, DerivedThreadStatus as Dts, DerivedThreadView as Dtv, DiagCode as Dc, DiagEntry as De,
@@ -197,7 +194,7 @@ const cRt = (d: RuntimeDeps) => {
   const shf = (i: S, dt: N, ts = nw()) => { if (iN(dt) && dt > 0) { sSC(st, i, dt, ts); const t = id0.get(i); if (t !== U0) id0.set(i, mn0(ts, t + fl0(dt))) } }
   const sC = () => { if (d.now) return; const w = Date.now(), m = rM(), j = w - lW - (m - lM); lW = w; lM = m; if (j > 5_000) { for (const r of qa(`SELECT id ${FS}${SA}`)) shf(r.id, j, w); dg1("CLOCK_SHIFT", "clock") } }
   const rv = (i: S, n: S, ts: N, x = "") => {
-    if (!qr(`UPDATE workers SET ${ST},${DY},${PN},${WM},${LA}${x},updated_at=? WHERE ${WR} AND state IN ('paused','stopped')`, ts, ts, i, n).changes) return false
+    if (!qr(`UPDATE workers SET ${ST},${DY},${PN},${WM},${LA},nudge_count=0${x},updated_at=? WHERE ${WR} AND state IN ('paused','stopped')`, ts, ts, i, n).changes) return false
     dB(i, n); hb(i, n, ts); return true }
   const aC = (i: S, sq: N, c = 0) => { if (sq > 0) qr(`UPDATE swarms SET coord_read_seq=${c ? "? WHERE id=? AND coord_read_seq=?" : "MAX(coord_read_seq,?) WHERE id=?"}`, sq, i, ...(c ? [sq - 1] : [])) }
   const iN0 = (s: S) => sc(s, "interrupt", { resume: false })?.catch(zV), ur = (i: S, n: S, s: N, m: B) => rBd(st, { swarmId: i, since: s, excludeSender: n, mentions: m ? mK(n) : U0 }).messages
@@ -363,8 +360,9 @@ const cRt = (d: RuntimeDeps) => {
     wg.add(s); const g = tg.get(s) ?? 0
     try {
       if (await iSH(cs)) return false
-      const s0 = isC ? (c ? c.s : x!.rd) : w!.waitSince, p0 = ur(id, n, s0, isC ? (c ? c.m : true) : w!.mentionsOnly); if (!Z(p0) && !nt) return false
-      const d0 = fWD({ headSeq: hS(id), state: sw.status, budgetPct: bP(sw), posts: p0, note: nt })
+      const s0 = isC ? (c ? c.s : x!.rd) : w!.waitSince, p0 = ur(id, n, s0, isC ? (c ? c.m : true) : w!.mentionsOnly)
+      const nt0 = nt ?? (!isC && w!.nudgeCount >= 2 ? "stream reset; continue or post [blocker]" : U0); if (!Z(p0) && !nt0) return false
+      const d0 = fWD({ headSeq: hS(id), state: sw.status, budgetPct: bP(sw), posts: p0, note: nt0 })
       if (isC) { if (c) c.d = false; dl(cd, id); dl(cw, id); dl(lp, id); dl(ws0, cs); cPk(id) } else uw(id, n, `${SW}${D0},${LA}`, nw())
       mB(s); await sn(s, d0.text, "queue"); const m = d0.deliveredMaxSeq > 0 ? d0.deliveredMaxSeq : s0
       if (isC) aC(id, m); else { if (m > 0) uw(id, n, LR, m); dl(id0, id) }; return true
@@ -740,7 +738,9 @@ const cRt = (d: RuntimeDeps) => {
     haltSession: async (s: S) => {
       const b = gB(s), r = !b ? qS(`${CS}=? AND ${SA} LIMIT 1`, s) : N0, sw = b ? gs(b.swarmId) : r ? mR<Sw>(r) : N0
       return sw && sA(sw) ? (dg1("POLICY_HALT", "halt", sw.id), (await pS(sw.id, "halted")).ok) : false },
-    syncModelFromContext: smf, onTurnEnd: oT, checkStartPolicy: async (s: S) => { const e = await cPl(s); if (e) { dg1(e[0], ST0); th(e[1]) } },
+    syncModelFromContext: smf, onTurnEnd: oT,
+    noteActivity: (s: S) => { const b = gB(s); if (b?.role === WK) { const w = gw(b.swarmId, b.name); if (w && wK(w)) { uw(b.swarmId, b.name, `${LA},nudge_count=0`, nw()); dB(b.swarmId, b.name, 2) } } },
+    checkStartPolicy: async (s: S) => { const e = await cPl(s); if (e) { dg1(e[0], ST0); th(e[1]) } },
     setTitle: (i: S, t: S) => { us(i, "title=?", sl(rx(t, gs(i)?.coordinatorSessionId), 120)); const sw = gs(i); if (sw) es(sw); return sw },
     setPlan: sPl, derivePlanView: (s: S) => { const sw = rSw(s); return sw ? dPv(sw, lw(sw.id)) : [] }, pumpScheduler: pSc,
     respawnWorker: rSp, getWorkerDiff: gWD, getSpoolMessage: gSp, applyControl: aCt,
@@ -910,9 +910,10 @@ const cRt = (d: RuntimeDeps) => {
       const W1 = () => gw(id, n), S2 = () => gs(id), L1 = () => lw(id)
       if (x && x !== "started") { dl(bs, s); dl(rc, s); if (x !== I1) dl(si, s) }
       if (x === "started") {
-        dl(si, s); if (!C0) { const w = W1(); if (w && iP(w) && pZ(w) === MN) { dl(bs, s); void iN0(s); return } }
+        dl(si, s)
+        if (!C0) { const w = W1(); if (w && iP(w) && (pZ(w) === MN || ((pZ(w) === I1 || pZ(w) === SL) && T - w.updatedAt < 5_000))) { dl(bs, s); void iN0(s); return } }
         pt(tg, s, (tg.get(s) ?? 0) + 1, 256); mB(s)
-        if (!C0) { dl(ws0, s); dB(id, n); uw(id, n, `${SW},${PN},${LA},nudge_count=0`, T); hb(id, n, T) } else { dl(ws0, s); if (cw.get(id)?.d) cS0(cd, id, 256); dl(cw, id); cPk(id); us(id, `${TN}=0`) }
+        if (!C0) { dl(ws0, s); dB(id, n); uw(id, n, `${SW},${PN},${LA}`, T); hb(id, n, T) } else { dl(ws0, s); if (cw.get(id)?.d) cS0(cd, id, 256); dl(cw, id); cPk(id); us(id, `${TN}=0`) }
         er(id)
       } else if (x === "succeeded") {
         dl(ws0, s); us(id, `${TU}=${TU}+1`); er(id)
@@ -959,7 +960,7 @@ const cRt = (d: RuntimeDeps) => {
         if (C0) { const sw = S2(); if (sw && sA(sw) && L1().some(wK)) { await pS(id, I1); await eB(id) } }
         else { const w = W1(); if (w && wK(w)) await pW(id, N0, w, P0, I1, 0, () => `${n} interrupted.`); else if (w && wI(w) && w.dirty) await wk(id, n) }
       } else if (v === "step.ended") {
-        dl(rc, s); flp = 0; if (!C0) { uw(id, n, LA, T); dB(id, n, 2) }
+        dl(rc, s); flp = 0; if (!C0) { uw(id, n, `${LA},nudge_count=0`, T); dB(id, n, 2) }
         const { input: i0, output: o0, reasoning: r0, total: t0, cache: ch } = a?.tokens ?? {}
         const ad = mx(0, iN(i0) || iN(o0) || iN(r0) ? nm0(i0) + nm0(o0) + nm0(r0) : nm0(t0) - nm0(ch?.read)), c0 = mx(0, nm0(a?.cost))
         if (ad > 0 || c0 > 0) { us(id, "tokens_used=tokens_used+?,cost_usd=cost_usd+?", ad, c0); eI("budget.updated", id); await cB(id) }
@@ -979,11 +980,13 @@ const cRt = (d: RuntimeDeps) => {
         pEL(st, id, T); await cB(id); if (!wA(id)) continue; await eB(id); await pSc(id); const w0 = lw(id)
         if (!Z(w0) && !brs(id).length && !inF(c) && T - mx(sw.createdAt, sw.updatedAt) >= mx(120_000, d0)) { await stS(id, "idle_empty"); continue }
         for (const w of w0) {
-          const { name: n, state: t, sessionId: s1, lastActivityAt: l, nudgeCount: nc } = w
-          if (t === I0 && w.dirty && !inF(s1)) { await wk(id, n); continue }; if (t !== W0 || T - l < d0) continue; const k = bk(id, n)
-          if (nc < 2 && T - l < d0 * 2) {
-            try { await sn(s1, `[SWARM] Idle ${rn0((T - l) / 1000)}s; report/[blocker].`, "steer"); uw(id, n, `nudge_count=nudge_count+1,${LA}`, T); continue }
-            catch (e) { sE("watchdog", id, n, e) } }
+          const { name: n, state: t, sessionId: s1, lastActivityAt: l, nudgeCount: nc } = w, wt = nc > 0 ? mn0(d0, 90_000) : d0
+          if (t === I0 && w.dirty && !inF(s1)) { await wk(id, n); continue }; if (t !== W0 || T - l < wt) continue; const k = bk(id, n)
+          if (nc === 0) {
+            try { await sn(s1, `[SWARM] Idle ${rn0((T - l) / 1000)}s; report/[blocker].`, "steer", false); uw(id, n, `nudge_count=1,${LA}`, T); continue }
+            catch (e) { sE("watchdog", id, n, e) }
+          } else if (nc === 1) {
+            pt(si, s1, mn(), 256); uw(id, n, `${ST},dirty=1,nudge_count=2,${WM},${LA}`, T); er(id); await iN0(s1); continue }
           if (!sl0.has(k)) { cS0(sl0, k, 256); await iN0(s1); await pW(id, sw, w, P0, SL, SL, (r) => `${n} stalled (nudges=${nc}${r})`) } }
         const w1 = lw(id), { wk: a, wt: b, ps: p, qd: q0 } = cSt(w1), dk = `${id}:deadlock`; if (a > 0) { dl(id0, id); continue }; if (!(b + p + q0)) continue
         if (p > 0 && w1.some(iRn)) { dl(id0, id); if (!inF(c) && w1.some((w) => iP(w) && pZ(w) === NO)) await pS(id, NO); continue }

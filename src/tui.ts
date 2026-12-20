@@ -231,11 +231,11 @@ export async function setup(ctx: any): Promise<() => Promise<void>> {
           const s = w.state, cr = !!(w.sessionId && sid === w.sessionId), dw = s === "killed" || s === "stopped", mg = iM(w)
           const pe = iE(w.pauseReason), gc = s === "working" ? cOk : s === PS ? (pe ? cE : cW) : cM
           const wp = s === PS && w.pauseReason ? PT[w.pauseReason] ?? "" : ""
-          const tS = `${String((w.turns ?? w.turnsUsed ?? 0) + (s === "working" ? 1 : 0)).padStart(2)}t`, tl = mg ? "wt✓" : w.workspace === WT ? "wt " : "  ·"
+          const tS = `${String(w.turns ?? w.turnsUsed ?? 0).padStart(2)}t`, tl = mg ? "wt✓" : w.workspace === WT ? "wt " : "  ·"
           const mL = sz(wp) + tS.length + 4, nm = clp((w.name || "?").replace(/^@/, ""), Math.max(4, W - 5 - mL)), mA0 = W - 6 - sw(nm) - mL
           const rl = el("box", H, wp && tx(wp, pe ? cE : cW, FX), wp && tx(" ", cM, FX), tx(`${tS} `, cM, FX), tx(tl, mg ? cOk : cM, FX))
           const r = rw(
-            { ...(cr ? P0 : P2), [BG]: cr ? sl : undefined, ...(w.sessionId ? { onMouseUp: nv(w.sessionId) } : {}) },
+            { ...(cr ? P0 : P2), [BG]: cr ? sl : undefined, ...(w.sessionId?.startsWith("ses") ? { onMouseUp: nv(w.sessionId) } : {}) },
             cr && tx("▸", cP, FX), tx(GL[s] ?? "×", gc, FX),
             tx(nm, cr ? cP : dw ? cM : t0?.base, { ...(mA0 >= 5 ? SR : FL), ...(cr ? { attributes: 1 } : {}) }),
             mA0 >= 5 && tx(clp(sh(w.model), mA0), cM, FL), rl,

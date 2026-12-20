@@ -525,13 +525,13 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
 
     // Toast event forwards sessionID only when present & uses 4000ms duration
     listeners.toast({ data: { title: 'Swarm', message: 'Swarm stopped.', variant: 'success' } });
-    listeners.toast({ data: { title: 'Swarm', message: 'Worker done.', variant: 'info', sessionID: 's-w1' } });
+    listeners.toast({ data: { title: 'Swarm', message: 'Worker done.', variant: 'info', sessionID: 'ses-w1' } });
     listeners.toast({ data: { title: 'Swarm', message: 'line 1\nline 2', variant: 'info' } });
     listeners.toast({ data: { title: 'Swarm', message: 'UI: http://127.0.0.1:4321/#token=abc', variant: 'info' } });
     assert.equal(toasts.length, 4);
     assert.equal('sessionID' in toasts[0], false);
     assert.equal(toasts[0].duration, 4000);
-    assert.equal(toasts[1].sessionID, 's-w1');
+    assert.equal(toasts[1].sessionID, 'ses-w1');
     assert.equal(toasts[1].duration, 4000);
     assert.equal(toasts[2].duration, 4000);
     assert.equal(toasts[3].duration, 4000);
@@ -542,14 +542,14 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
       head: 42, budgetPct: 27, barriers: 1, unmerged: 2,
       ...(over.barrierTargets ? { barrierTargets: over.barrierTargets } : {}),
       workers: over.workers ?? [
-        { name: 'api', sessionId: 's-w1', state: 'working', model: 'anthropic/claude-sonnet-4-5-preview', turnsUsed: 4, workspace: 'worktree' },
-        { name: 'tui', sessionId: 's-w2', state: 'waiting', model: 'deepseek/deepseek-v4.1-flash:free', turnsUsed: 2, workspace: 'worktree', mergedAt: Date.now() },
-        { name: 'probe', sessionId: 's-w3', state: 'paused', pauseReason: 'billing_exhausted', model: 'google/gemini-2.5-pro:latest', turnsUsed: 5, workspace: 'inherit' },
-        { name: 'netw', sessionId: 's-w4', state: 'paused', pauseReason: 'network_offline', model: null, turnsUsed: 1, workspace: 'inherit' },
-        { name: 'rlw', sessionId: 's-w5', state: 'paused', pauseReason: 'rate_limited', model: 'p/m-free', turnsUsed: 1, workspace: 'inherit' },
-        { name: 'rstw', sessionId: 's-w6', state: 'paused', pauseReason: 'restarted', model: 'o/x', turnsUsed: 1, workspace: 'inherit' },
-        { name: 'dead', sessionId: 's-w7', state: 'killed', model: 'o/y', turnsUsed: 0, workspace: 'inherit' },
-        { name: 'done', sessionId: 's-w8', state: 'stopped', model: 'o/z', turnsUsed: 0, workspace: 'inherit' },
+        { name: 'api', sessionId: 'ses-w1', state: 'working', model: 'anthropic/claude-sonnet-4-5-preview', turnsUsed: 4, workspace: 'worktree' },
+        { name: 'tui', sessionId: 'ses-w2', state: 'waiting', model: 'deepseek/deepseek-v4.1-flash:free', turnsUsed: 2, workspace: 'worktree', mergedAt: Date.now() },
+        { name: 'probe', sessionId: 'ses-w3', state: 'paused', pauseReason: 'billing_exhausted', model: 'google/gemini-2.5-pro:latest', turnsUsed: 5, workspace: 'inherit' },
+        { name: 'netw', sessionId: 'ses-w4', state: 'paused', pauseReason: 'network_offline', model: null, turnsUsed: 1, workspace: 'inherit' },
+        { name: 'rlw', sessionId: 'ses-w5', state: 'paused', pauseReason: 'rate_limited', model: 'p/m-free', turnsUsed: 1, workspace: 'inherit' },
+        { name: 'rstw', sessionId: 'ses-w6', state: 'paused', pauseReason: 'restarted', model: 'o/x', turnsUsed: 1, workspace: 'inherit' },
+        { name: 'dead', sessionId: 'ses-w7', state: 'killed', model: 'o/y', turnsUsed: 0, workspace: 'inherit' },
+        { name: 'done', sessionId: 'ses-w8', state: 'stopped', model: 'o/z', turnsUsed: 0, workspace: 'inherit' },
       ],
     });
     listeners.changed({ data: { sessionID: 's-1', snapshot: mkSnap() } });
@@ -624,7 +624,7 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
     selectedText = '';
     apiRow.props.onMouseUp({ button: 0 });
     apiRow.props.onMouseUp();
-    assert.deepEqual(navs, [{ type: 'session', sessionID: 's-w1' }, { type: 'session', sessionID: 's-w1' }]);
+    assert.deepEqual(navs, [{ type: 'session', sessionID: 'ses-w1' }, { type: 'session', sessionID: 'ses-w1' }]);
 
     // Collapse via onMouseDown (right-click ignored, left-click persists via draft fn)
     const mutBeforeCollapse = storeMutations;
@@ -640,7 +640,7 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
 
     // Worker tab shows full-row ← coord & title + active rail + live light-mode token remap
     navs.length = 0;
-    setSidSig('s-w1');
+    setSidSig('ses-w1');
     setModeSig('light');
     setThemeSig(makeTheme('light'));
     const wNodes = walkNodes(root);
@@ -664,11 +664,11 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
     assert.equal(curApi.children[2].props.attributes, 1);
 
     // Paused swarm pauseReason tag + barrier pulse + >=80% warning & >=100% error 4-cell budget gauge colors
-    listeners.changed({ data: { sessionID: 's-w1', snapshot: mkSnap({ swarm: { status: 'paused', pauseReason: 'network_offline', tokensUsed: 1_600_000 }, barrierTargets: ['api', 'tui'] }) } });
+    listeners.changed({ data: { sessionID: 'ses-w1', snapshot: mkSnap({ swarm: { status: 'paused', pauseReason: 'network_offline', tokensUsed: 1_600_000 }, barrierTargets: ['api', 'tui'] }) } });
     assert.match(nodeText(root), /◐ paused net/);
     assert.ok(walkNodes(root).some((n) => n.tag === 'box' && nodeText(n) === 'wait:api, tui'));
     assert.ok(walkNodes(root).some((n) => n.tag === 'box' && nodeText(n) === '━━━━' && n.children[0].props.fg === '#945800'));
-    listeners.changed({ data: { sessionID: 's-w1', snapshot: mkSnap({ swarm: { tokensUsed: 2_500_000 } }) } });
+    listeners.changed({ data: { sessionID: 'ses-w1', snapshot: mkSnap({ swarm: { tokensUsed: 2_500_000 } }) } });
     assert.ok(walkNodes(root).some((n) => n.tag === 'box' && nodeText(n) === '━━━━' && n.children.length === 1 && n.children[0].props.fg === 'light-diff-rem'));
 
     // R6 resync: server.connected, global.disposed, changed "*", and null snapshot clears stale snap
@@ -676,26 +676,26 @@ test('P1-5: built dist/tui.js has 0 sqlite/runtime/timer imports, native ctx.the
     await sleep(10);
     snapReq.length = 0;
     nextSnap = null;
-    listeners.changed({ data: { sessionID: 's-w1', snapshot: mkSnap() } });
+    listeners.changed({ data: { sessionID: 'ses-w1', snapshot: mkSnap() } });
     assert.equal(root.props.visible, true);
     dataListeners['global.disposed']();
     assert.equal(pingCalls, 5, 'global.disposed clears fetched without pinging');
     setSidSig('s-1');
-    setSidSig('s-w1');
+    setSidSig('ses-w1');
     await sleep(10);
     assert.ok(snapReq.includes('s-1'), 'global.disposed clears fetched so next render re-fetches');
     snapReq.length = 0;
-    listeners.changed({ data: { sessionID: 's-w1', snapshot: mkSnap() } });
+    listeners.changed({ data: { sessionID: 'ses-w1', snapshot: mkSnap() } });
     assert.equal(root.props.visible, true);
     dataListeners['server.connected']();
     await sleep(10);
     assert.equal(pingCalls, 6);
-    assert.deepEqual(snapReq, ['s-w1']);
+    assert.deepEqual(snapReq, ['ses-w1']);
     assert.equal(root.props.visible, false, 'null snapshot clears stale state');
     listeners.changed({ data: { sessionID: '*', snapshot: null } });
     await sleep(10);
     assert.equal(pingCalls, 7);
-    assert.deepEqual(snapReq, ['s-w1', 's-w1']);
+    assert.deepEqual(snapReq, ['ses-w1', 'ses-w1']);
 
     // In-flight snapshot + dispose cleanup (bye called once, idempotent)
     const lateRoot = slotCfg.render({ sessionID: 's-late' });

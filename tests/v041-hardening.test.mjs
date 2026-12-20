@@ -841,7 +841,7 @@ test('v0.4.1 CLIENT_TTL_MS multi-window clientId, native board RPC, /swarm merge
     const diagReport = await reg.diagnose(slot);
     await host.invokeCommand('swarm', 'doctor', { sessionID: 'c-sw1' });
     const docTxt = host.calls.synthetic[host.calls.synthetic.length - 1].text;
-    assert.match(docTxt, /Swarm doctor v0\.5\.2/);
+    assert.match(docTxt, /Swarm doctor v0\.5\.3/);
     const auditBlob = `${JSON.stringify(diagReport)}\n${docTxt}`;
     for (const c of canaries) {
       assert.equal(auditBlob.includes(c), false, `doctor/diagnose leaked canary: ${c}`);

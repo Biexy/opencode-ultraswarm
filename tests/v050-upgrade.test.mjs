@@ -402,7 +402,7 @@ test('v0.5.0 Tier 1B fleet model switching, recipes & security hardening, /swarm
     assert.equal(repFiles.length, 1);
     const repTxt = fs.readFileSync(path.join(repDir, repFiles[0]), 'utf8');
     assert.equal(repTxt.includes('CANARY'), false);
-    assert.equal(JSON.parse(repTxt).v, '0.5.2');
+    assert.equal(JSON.parse(repTxt).v, '0.5.3');
 
     // Create ahead-committed worktree in repoA, then test doctor --prune from repoB (cross-repo protection!)
     const wtAhead = await createWorktree({ cwd: repoA.dir, dataDir, swarmId: 'sw-cross', workerName: 'wa' });

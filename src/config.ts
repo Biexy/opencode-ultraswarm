@@ -1,7 +1,4 @@
-import fs from "node:fs"
-import os from "node:os"
-import path from "node:path"
-import { isDisallowedMergePath as badM, isUncOrDevicePath as iU, unwrapWinVerbatim as uw } from "./security.ts"
+import { fs, isDisallowedMergePath as badM, isUncOrDevicePath as iU, os, path, unwrapWinVerbatim as uw } from "./security.ts"
 import type { SwarmConfig } from "./types.ts"
 
 type S = string; type N = number; type R = Record<S, unknown>

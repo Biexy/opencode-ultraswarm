@@ -1,8 +1,5 @@
-import crypto from "node:crypto"
-import fs from "node:fs"
-import path from "node:path"
 import { applyPolicyRedact } from "./policy.ts"
-import { checkPostSize, MAX_POST_BYTES, redactSecrets, resolveSafePath, type RedactOptions } from "./security.ts"
+import { checkPostSize, crypto, fs, MAX_POST_BYTES, path, redactSecrets, renameRetry, resolveSafePath, sliceUtf8, type RedactOptions } from "./security.ts"
 import { chmodSafe, ensurePrivateDir, SAFE_ID_RE, type SwarmStore } from "./store.ts"
 import type { MessageKind, MessageRecord } from "./types.ts"
 
@@ -27,11 +24,6 @@ const bL = (t: S) => Buffer.byteLength(t), ph = (n: N) => "?,".repeat(n).slice(0
 const mmSub = (n: N, hs?: B) => `m.seq IN (SELECT mm.seq FROM message_mentions mm WHERE mm.swarm_id=? AND mm.target IN (${ph(n)})${hs ? " AND mm.seq>?" : ""})`
 const spDir = (d: S, id: S) => pJ(d, "posts", id), clm = (v: N | undefined, fb: N, lo: N, hi: N) => Math.min(hi, Math.max(lo, Math.floor(v ?? fb)))
 const chk = (t: S) => { const c = checkPostSize(t); if (!c.ok) throw new Error(`>${c.maxBytes}B`); return c.bytes }
-const slU8 = (t: S, m: N) => {
-  if (m <= 0) return ""
-  const b = Buffer.from(t); if (b.length <= m) return t
-  let e = m; while (e > 0 && (b[e] & 0xc0) === 0x80) e--; return b.subarray(0, e).toString()
-}
 const mkS = (t: S) => { const c = (t.match(/\S[^\r\n]*/)?.[0] ?? "").replace(/\s+/g, " ").trim(); return c.length > 160 ? `${c.slice(0, 157)}...` : c }
 const rdSp = (st: SS, r: any) => {
   const sp = r.spool_path, dd = st.dataDir; if (!sp) return null
@@ -46,22 +38,15 @@ const rdSp = (st: SS, r: any) => {
 }
 const fitB = (it: BoardReadItem, b: S, cap: N) => {
   let lo = 0, hi = Math.min(bL(b), Math.max(0, cap))
-  while (lo < hi) { const m = (lo + hi + 1) >> 1; it.body = slU8(b, m); bL(jS(it)) + 2 <= cap ? (lo = m) : (hi = m - 1) }
-  it.body = slU8(b, lo)
-}
-const rnSp = (a: S, b: S) => {
-  const w = process.platform === "win32" ? [15, 45, 120] : []
-  for (let i = 0; ; i++) try { fs.renameSync(a, b); return } catch (e: any) {
-    if (i >= w.length || !/^E(?:PERM|BUSY|ACCES)$/.test(e?.code)) throw e
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, w[i])
-  }
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; it.body = sliceUtf8(b, m); bL(jS(it)) + 2 <= cap ? (lo = m) : (hi = m - 1) }
+  it.body = sliceUtf8(b, lo)
 }
 const postMessage = (st: SS, i: PostMessageInput): BoardReadItem => {
   const id = aId(i.swarmId), sd = isS(i.sender) ? i.sender.trim() : "", k = i.kind ?? "post", rt = i.replyTo ?? null, ro = i.redactOptions
   if (!sd || !KINDS.has(k) || !isS(i.text) || !i.text.trim()) throw new Error("invalid post")
   chk(i.text); if (rt !== null && (!isI(rt) || rt <= 0)) throw new Error("bad replyTo")
   const rd = redactSecrets(i.text, { ...ro, policyRedact: ro?.policyRedact ?? ((t) => applyPolicyRedact(t, i.sessionId)) })
-  const bl = chk(rd), mn = uLo(i.mentions), sp = bl > IB, bd = sp ? slU8(rd, IB) : rd, sh = sp ? sha8(rd) : null, sm = mkS(rd), ts = Date.now()
+  const bl = chk(rd), mn = uLo(i.mentions), sp = bl > IB, bd = sp ? sliceUtf8(rd, IB) : rd, sh = sp ? sha8(rd) : null, sm = mkS(rd), ts = Date.now()
   let wf: SN = null, tf: SN = null
   try {
     return st.tx(() => {
@@ -70,7 +55,7 @@ const postMessage = (st: SS, i: PostMessageInput): BoardReadItem => {
       if (rp) {
         if (dd) {
           const dir = spDir(dd, id); ensurePrivateDir(dir); op = pJ(dir, `${q}.md`); wf = tf = pJ(dir, `.tmp-${q}-${crypto.randomBytes(4).toString("hex")}.md`)
-          fs.writeFileSync(tf, rd, { mode: 0o600 }); chmodSafe(tf, 0o600); rnSp(tf, op); wf = op; tf = null
+          fs.writeFileSync(tf, rd, { mode: 0o600 }); chmodSafe(tf, 0o600); renameRetry(tf, op); wf = op; tf = null
         } else { let m = mSp.get(st); if (!m) mSp.set(st, m = new Map()); m.set(rp, rd); op = rp }
       }
       st.run("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", id, q, ts, sd, k, jS(mn), rt, bd, sm, rp, sh, bl)

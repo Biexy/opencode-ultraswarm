@@ -1,8 +1,8 @@
-import { execFile, spawn } from "node:child_process"
-import crypto from "node:crypto"
-import fs from "node:fs"
-import path from "node:path"
-import { assertValidWorkerName as aWn, isCaseInsensitiveFs as cIf, isDisallowedMergePath as badM, isInsideRealRoot as iIR, normalizeRelPath as nRp, unwrapWinVerbatim as uw } from "./security.ts"
+import type { Dirent, Stats } from "node:fs"
+import {
+  assertValidWorkerName as aWn, crypto, execFile, fs, GIT_RO_ENV, isCaseInsensitiveFs as cIf, isDisallowedMergePath as badM,
+  isInsideRealRoot as iIR, normalizeRelPath as nRp, path, realpathNative, sliceUtf8, spawn, unwrapWinVerbatim as uw,
+} from "./security.ts"
 import type { MergeMode, SalvageInfo, UiDiffFile, WorkerDiffStat, WorkspaceMode } from "./types.ts"
 
 type S = string; type N = number; type B = boolean; type SN = S | null; type P<T> = Promise<T>
@@ -33,11 +33,8 @@ const bL = (s: S) => Buffer.byteLength(s), to = (f: () => void, ms: N) => { cons
 const clP = (s: S, l?: B) => { const n = s.replace(/\\/g, "/").replace(/^\.\//, ""); return l ? n.toLowerCase() : n }, zS = (s: S) => s.split("\0")
 const inR = (p: S, r: S) => iIR(p, r) && pR(p) !== pR(r), tS = async <T>(f: () => P<T>, fb: T) => { try { return await f() } catch { return fb } }
 const rH0 = (c: S, d: S, r: S) => gT(c, d, [RP, "--verify", r]), rm0 = (p: S) => { try { rm(p, { force: true }) } catch {} }
-const slU = (s: S, cap: N, sf: S) => {
-  if (bL(s) <= cap) return s
-  const b = Buffer.from(s); let e = Math.max(0, cap - bL(sf)); while (e > 0 && (b[e] & 0xc0) === 0x80) e--; return `${b.subarray(0, e)}${sf}`
-}
-const rk = (rr: S) => { let r: S; try { r = uw((fs.realpathSync.native ?? fs.realpathSync)(rr)) } catch { r = pR(rr) }; return WIN ? r.toLowerCase() : r }
+const slU = (s: S, cap: N, sf: S) => (bL(s) <= cap ? s : `${sliceUtf8(s, cap - bL(sf))}${sf}`)
+const rk = (rr: S) => { let r: S; try { r = uw(realpathNative(rr)) } catch { r = pR(rr) }; return WIN ? r.toLowerCase() : r }
 const lk = async <T>(rr: S, fn: () => P<T>) => {
   const k = rk(rr), pr = lks.get(k) ?? Promise.resolve(); let rl!: () => void
   const t = pr.catch(() => {}).then(() => new Promise<void>((r) => { rl = r })); lks.set(k, t); await pr.catch(() => {})
@@ -45,7 +42,7 @@ const lk = async <T>(rr: S, fn: () => P<T>) => {
 }
 const g = (cwd: S, dd: S, a: S[], o: GO = {}) => {
   const cs = [...BC, ...(o.sym !== false ? ["core.symlinks=false"] : []), `core.hooksPath=${mk(pJ(pR(dd), "empty-hooks"))}`, ...(o.nc ? ["core.autocrlf=false"] : [])]
-  const env = { ...PE, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", ...(o.ro ? { GIT_OPTIONAL_LOCKS: "0" } : {}), ...o.env }, cmd = a[0] ?? "", hi = o.in !== undefined
+  const env = { ...PE, ...(o.ro ? GIT_RO_ENV : { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" }), ...o.env }, cmd = a[0] ?? "", hi = o.in !== undefined
   return new Promise<{ stdout: S; stderr: S }>((res, rej) => {
     const c = spawn("git", [...cs.flatMap((x) => ["-c", x]), ...a], { cwd, shell: false, stdio: [hi ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true, detached: !WIN, env })
     let out = "", err = "", n = 0, dn = false, kd = false, gr: any, ab: Error | undefined
@@ -100,10 +97,10 @@ const noCr = async (rr: S, dd: S) => {
 }
 const unl = (d: S, lv = 0) => {
   if (lv > 24 || !ex(d)) return
-  let es: fs.Dirent[]
+  let es: Dirent[]
   try { es = rdD(d) } catch (e: any) { if (e?.code === "ENOENT") return; throw e }
   for (const e of es) if (lv > 0 || e.name !== ".git") {
-    const f = pJ(d, e.name), nf = ns(f); let st: fs.Stats
+    const f = pJ(d, e.name), nf = ns(f); let st: Stats
     try { st = lS(nf) } catch (x: any) { if (x?.code === "ENOENT") continue; throw x }
     if (st.isSymbolicLink()) try { fs.unlinkSync(nf) } catch { rmd(nf) }
     else if (st.isDirectory()) unl(f, lv + 1)

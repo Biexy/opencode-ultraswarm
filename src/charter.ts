@@ -1,6 +1,5 @@
-import fs from "node:fs"
 import { fileURLToPath } from "node:url"
-import { framePeerMessage as fPM } from "./security.ts"
+import { framePeerMessage as fPM, fs, sliceUtf8 as sU8B } from "./security.ts"
 import { EPHEMERAL_META_KEY as EK, type LeaseRecord as Lr, type MessageRecord as Mr } from "./types.ts"
 
 type S = string; type R = Record<S, unknown>; type N = number
@@ -52,11 +51,8 @@ const rPb = (tp?: S): S => {
 const lCh = (k: S, mxC: N, fb: S): S => { const s = rPb(k); return s && s.length <= mxC ? s : fb }
 const getCC = (): S => (gCc ??= lCh("director-charter", 8000, CC))
 const getWC = (): S => (gWc ??= lCh("worker-charter", 3200, WC))
-const sU8 = (s: S, cap = 65536, suffix = "\n... [truncated]"): { text: S; truncated: boolean } => {
-  const b = Buffer.from(s); if (b.length <= cap) return { text: s, truncated: false }
-  let e = mx(0, cap - Buffer.byteLength(suffix)); while (e > 0 && (b[e] & 0xc0) === 0x80) e--
-  return { text: b.subarray(0, e).toString() + suffix, truncated: true }
-}
+const sU8 = (s: S, cap = 65536, suffix = "\n... [truncated]"): { text: S; truncated: boolean } =>
+  Buffer.byteLength(s) <= cap ? { text: s, truncated: false } : { text: sU8B(s, mx(0, cap - Buffer.byteLength(suffix))) + suffix, truncated: true }
 
 const eT = (e: SystemEntry) => (iS(e) ? e : e?.text), stL = (t: S) => t.replace(LR, "")
 const eS = (sy: SystemEntry[], t: S) => (sy.some((s) => eT(s) === t) ? false : (sy.push({ type: "text", text: t }), true))

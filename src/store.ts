@@ -1,7 +1,5 @@
-import fs from "node:fs"
-import path from "node:path"
 import { createRequire } from "node:module"
-import { hardenWinDir } from "./security.ts"
+import { fs, hardenWinDir, path } from "./security.ts"
 
 type S = string; type N = number; type B = boolean; type A = any; type Rec = Record<S, unknown>; type Tx = <T>(f: () => T) => T
 export type SqlParam = S | N | bigint | Uint8Array | B | null | undefined; export type SqliteDriver = "bun:sqlite" | "node:sqlite"

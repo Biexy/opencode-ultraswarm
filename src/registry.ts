@@ -1,11 +1,7 @@
-import { execFile } from "node:child_process"
-import { createHash } from "node:crypto"
-import fs from "node:fs"
+import type { Dirent } from "node:fs"
 import net from "node:net"
-import { tmpdir } from "node:os"
-import { basename as bn, dirname as dn, join as pj, resolve as rsP } from "node:path"
 import { getSwarmPolicies } from "./policy.ts"
-import { WORKER_NAME_RE as WNR } from "./security.ts"
+import { crypto, execFile, fs, GIT_RO_ENV, os, path, realpathNative as rpN, renameRetry, WORKER_NAME_RE as WNR } from "./security.ts"
 import {
   SCHEMA_VERSION, SAFE_ID_RE as SIR, capSet, checkDbHealth as cDH, chmodSafe as cS, ensurePrivateDir as ePD, openStore, shiftSwarmClock,
   type SwarmStore,
@@ -20,10 +16,11 @@ import { batchDeleteRefs, inspectWorktree, removeWorktree, sweepOrphanWorktrees,
 type S = string; type N = number; type B = boolean; type U = unknown; type R = Record<S, U>
 const [DO, PE, HY] = "DB_OPEN_CORRUPT,PUMP_ERR,hydrate".split(",") as [DiagCode, DiagCode, S]
 const DBF = "swarm.db", CTL = 6e5, NO = "network_offline", C0 = "coordinator", K0 = "worker", O = Object, P0 = Promise, J = JSON
+const { basename: bn, dirname: dn, join: pj, resolve: rsP } = path, { tmpdir } = os, { createHash } = crypto
 const PV = typeof __USW_VER__ === "string" ? __USW_VER__ : (() => {
-  try { return J.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version } catch { return "0.5.2" }
+  try { return J.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version } catch { return "0.5.3" }
 })()
-const pr = process, WIN = pr.platform === "win32", rpN = fs.realpathSync.native ?? fs.realpathSync
+const pr = process, WIN = pr.platform === "win32"
 const ex = fs.existsSync, nw = Date.now, rn = Math.round, mx = Math.max, oF = O.fromEntries, oa = O.assign
 const M = <K = S, V = any>() => new Map<K, V>(), Z = <T = S>() => new Set<T>()
 const vs = <T>(m: Map<any, T>) => m.values(), va = <T>(m: Map<any, T>) => [...vs(m)]
@@ -38,17 +35,14 @@ const h12 = (s: S) => createHash("sha256").update(s).digest("hex").slice(0, 12),
 const cP = (p: S): S => q(() => rpN(p)) ?? rsP(p), pK = (p: S): S => nk(cP(p)), kF = (a: S, b: S) => `${a}\0${b}`
 const l1 = <T>(i: Iterable<T>, f: (v: T) => B) => { let h: T | undefined; for (const v of i) f(v) && (h = v); return h }
 const pt = <V>(m: Map<S, V>, k: S, v: V, n: N) => { m.delete(k); m.size >= n && m.delete(m.keys().next().value!); m.set(k, v) }
-const ls = (d: S) => q(() => fs.readdirSync(d, { withFileTypes: true }), []), dK = (e: fs.Dirent) => e.isDirectory() && SIR.test(e.name)
+const ls = (d: S) => q(() => fs.readdirSync(d, { withFileTypes: true }), []), dK = (e: Dirent) => e.isDirectory() && SIR.test(e.name)
 const rF = (p: S) => q(() => fs.readFileSync(p, "utf8").trim(), ""), rm = (p: S, r = false) => q(() => fs.rmSync(p, { force: true, recursive: r }))
 const wPF = (f: S, b: S, rt = false) => {
   let tp = ""
   try {
     ePD(dn(f)); tp = `${f}.${pr.pid}.${(Math.random() * 1e9) | 0}.tmp`
     fs.writeFileSync(tp, b, { mode: 0o600, flag: "wx" }); cS(tp, 0o600)
-    for (const d of rt ? [15, 45, 120, 0] : [0]) {
-      try { fs.renameSync(tp, f); tp = ""; break }
-      catch (e: any) { if (!d || !/^E(?:PERM|BUSY|ACCES)$/.test(e?.code)) throw e; q(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, d)) }
-    }
+    renameRetry(tp, f, rt); tp = ""
     cS(f, 0o600); return f
   } catch (e) { tp && rm(tp); throw e }
 }
@@ -84,7 +78,7 @@ const infR = (wt: S) => {
 }
 const gRf = (cwd: S) => new P0<S[]>((r) => execFile(
   "git", ["-c", "core.fsmonitor=false", "for-each-ref", "--format=%(refname)", "refs/heads/ultraswarm", "refs/ultraswarm/ckpt"],
-  { cwd, timeout: 2e3, windowsHide: true, env: { ...pr.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } },
+  { cwd, timeout: 2e3, windowsHide: true, env: { ...pr.env, ...GIT_RO_ENV } },
   (e, o) => r(e ? [] : `${o || ""}`.trim().split(/\r?\n/).filter(Boolean)),
 ))
 

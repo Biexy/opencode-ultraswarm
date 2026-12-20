@@ -1,5 +1,7 @@
-import { execFileSync } from "node:child_process"
+import { execFile, execFileSync, spawn } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 
 type S = string; type N = number; type B = boolean
@@ -53,10 +55,24 @@ const hardenWinDir = (d: S): B => {
   } catch { return false }
 }
 const badP = (r: S, b: S) => { if (iU(r) || iU(b) || (pl() !== "win32" && (VB.test(r) || /^[A-Za-z]:[\\/]/.test(r)))) return true; const u = uw(r); return u.includes(":") && !/^[A-Za-z]:[\\/][^:]*$/.test(u) }
+const GIT_RO_ENV = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_OPTIONAL_LOCKS: "0" } as const
+const realpathNative = (p: S) => (fs.realpathSync.native ?? fs.realpathSync)(p)
+const sliceUtf8 = (t: S, m: N) => {
+  if (m <= 0) return ""
+  const b = Buffer.from(t); if (b.length <= m) return t
+  let e = m; while (e > 0 && (b[e] & 0xc0) === 0x80) e--; return b.subarray(0, e).toString()
+}
+const renameRetry = (a: S, b: S, rt = true) => {
+  const w = rt && pl() === "win32" ? [15, 45, 120] : []
+  for (let i = 0; ; i++) try { fs.renameSync(a, b); return } catch (e: any) {
+    if (i >= w.length || !/^E(?:PERM|BUSY|ACCES)$/.test(e?.code)) throw e
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, w[i])
+  }
+}
 const rpN = (tgt: S) => {
-  const P = path, F = fs, rp = F.realpathSync.native ?? F.realpathSync, t: S[] = [], w = pl() === "win32", m = pl() === "darwin"
+  const P = path, F = fs, t: S[] = [], w = pl() === "win32", m = pl() === "darwin"
   for (let c = P.resolve(tgt); ;) try {
-    let r = uw(rp(c)); if (UN.test(r)) return null
+    let r = uw(realpathNative(c)); if (UN.test(r)) return null
     const rv = t.reverse().map((s) => (m ? s.normalize("NFC") : s))
     if (w && rv.some((s) => /[. ]$/.test(s) || RW.test(s.split(".", 1)[0].toLowerCase()))) return null
     return { p: (m && (r = r.normalize("NFC")), rv.length ? P.join(r, ...rv) : r), t: rv }
@@ -99,6 +115,7 @@ const redactSecrets = (t: S, o?: RedactOptions): S => {
 }
 const framePeerMessage = (s: S, n: N, b: S) => `[SWARM FROM ${s} #${n}]\n${String(b ?? "").replace(SF, "[$1SWARM-DATA")}`
 export {
+  fs, path, crypto, os, execFile, execFileSync, spawn, GIT_RO_ENV, realpathNative, renameRetry, sliceUtf8,
   vW as validateWorkerName, isValidWorkerName, assertValidWorkerName, uw as unwrapWinVerbatim, iU as isUncOrDevicePath,
   cI as isCaseInsensitiveFs, hardenWinDir, resolveSafePath, isInsideRealRoot, normalizeRelPath, isDisallowedMergePath,
   checkPostSize, redactSecrets, framePeerMessage,
