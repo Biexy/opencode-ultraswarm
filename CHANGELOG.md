@@ -4,6 +4,21 @@ All notable changes to `opencode-ultraswarm` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-20
+
+### Fixed
+
+- **Enforced coordinator direct-write guard (`src/index.ts`, `src/charter.ts`):** active coordinators calling file-edit tools via `execute.before` now fail closed (`coordinator cannot edit directly; spawn workers via swarm add (workspace:"inherit" if no git)`), while solo and stopped sessions remain unaffected. Tightened `COORDINATOR_CHARTER` and `WORKER_CHARTER` to forbid shell/script write bypasses (`bash`/`cat`/`python`) even on tiny or non-git tasks, mandate `depends_on` on synthesis/verify waves, and clarify `parked:true` / `STOP_TURN_NOW` / `unread=0` idle semantics.
+- **Prevented self-interrupt swarm cascade (`src/runtime.ts`):** strike-3 `swarm_wait` spin-breaker interrupts now set a `15s` self-interrupt marker (`si`) before calling `session.interrupt(coord)` so `session.execution.interrupted` drains pending coordinator wakeups instead of pausing the whole swarm and firing `barrier_broken: interrupted` (guarded on active non-exhausted swarms; external Ctrl+C interrupts still pause as `interrupted`).
+- **Fixed misleading `Pass since=N.` hint on `wait_for` parks (`src/runtime.ts`):** barrier waits (`wait_for`) no longer emit `Pass since=...`, and `parked: true` responses always return `"Parked; end turn (0 tools)."` for both coordinators and workers.
+- **Silenced mid-turn parked deltas (`src/runtime.ts`, `src/charter.ts`):** `buildContextDelta()` returns `""` while a coordinator is parked (hoisted ahead of SQLite reads) or a waiting worker is still in-flight post-`swarm_wait`, and `upsertEphemeralDelta()` skips standalone `metadata.bigboyEphemeral` messages and `tool_result`/`bigboyEphemeral`-only turns to prevent fake mid-turn wakeups.
+- **Closed failover & wakeup race conditions (`src/runtime.ts`):** cleared stale coordinator spin counters on wakeup (`wk()`), prevented `pM` + `w.dirty` double-wake from re-poisoning `dirty=1`, guarded `drC` wakeups against tripped provider circuit breakers, and preserved unmentioned `[blocker]` wakeups across spin re-parks (`c.m = false`).
+- **Responsive narrow TUI sidebar (`src/tui.ts`, `dist/tui.js` `11,717 / 12,288 B`):** dynamically resolves sidebar width (`24–48` cols, default `37`), keeps right rails (`#N · wk/tot`, `int 0t ·`) pinned with `flexShrink: 0`, and truncates middle status/model text cleanly with zero clipping across `26–37` cols.
+
+### Changed
+
+- Bumped `gui/plugin.toml` and `package.json` to `0.5.1` (`dist/index.js` `183,236 B / 183,300 B` cap), and documented the one-time OpenCode Desktop `Settings → Plugins → UltraSwarm → Enable` approval step in `README.md`.
+
 ## [0.5.0] - 2026-12-19
 
 ### Added
@@ -22,7 +37,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- **Security & data safety:** blocked untrusted repo `.opencode/ultraswarm.json` `data_dir` overrides, replaced `in` key checks with `Object.hasOwn`, jailed custom recipes strictly to `.opencode/swarms/` with symlink/cycle/reserved-name rejection, fixed cross-session RPC fallbacks and blank `control("kill")` targets, guarded `doctor --prune` across repos and on DB open errors while preserving `wip-*-salvage` refs, added case-insensitive `:(icase)` `ls-files` checks for staged dirs on Windows/macOS APFS, rejected Win32 verbatim/drive paths on POSIX, fixed Node `22.18` `sqlite3_bind_text` NUL sentinel truncation (`\x01scoped`), and respected mutated `HOME` in Bun on POSIX.
+- **Security & data safety:** blocked untrusted repo `.opencode/ultraswarm.json` `data_dir` overrides, replaced `in` key checks with `Object.hasOwn`, jailed custom recipes strictly to `.opencode/swarms/` with symlink/cycle/reserved-name rejection, fixed cross-session RPC fallbacks and blank `control("kill")` targets, guarded `doctor --prune` across repos and on DB open errors while preserving `wip-*-salvage` refs, added `isCaseInsensitiveFs`-gated `:(icase)` `ls-files` checks for staged dirs on Windows and case-insensitive macOS APFS, rejected Win32 verbatim/drive paths on POSIX, fixed Node `22.18` `sqlite3_bind_text` NUL sentinel truncation (`\x01scoped`), and respected mutated `HOME` in Bun on POSIX.
 - **Scale & reliability:** eliminated `pumpScheduler` N+1 SQL reads (`1,155 -> 4`), lifted single-provider launch throttling to honor `max_concurrent`, refreshed active leases between queued launches, triggered immediate launch-failure DAG cascades, capped `@all` wakes at `max_concurrent`, added queued-only deadlock detection, and preserved literal `$$`/`$&` in recipe `{{task}}` substitutions.
 
 ### Removed
@@ -35,5 +50,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Zero-dependency OpenCode v2 multi-agent swarm plugin with shared SQLite message board, non-blocking `@mention` wakeups, atomic file-ownership leases, opt-in git worktree isolation, hardened merge gate, `37`-col TUI sidebar, and `/swarm` operator commands.
 
+[0.5.1]: https://github.com/Biexy/opencode-ultraswarm/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Biexy/opencode-ultraswarm/compare/v0.3.0...v0.5.0
 [0.3.0]: https://github.com/Biexy/opencode-ultraswarm/releases/tag/v0.3.0

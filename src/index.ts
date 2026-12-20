@@ -22,11 +22,11 @@ import {
 import { worktreeDiffStat, worktreesRoot } from "./worktree.ts"
 
 type S = string; type N = number; type B = boolean; type U = unknown; type R = Record<S, U>
-const [NAS, INH] = "no active swarm|inherit".split("|")
+const [NAS, INH, KL, CH] = "no active swarm|inherit|killed|changed".split("|")
 const O = Object, U0 = undefined, WK = "worktree", ST = "stopped", CO = "coordinator", W = "worker", oK = { ok: true as const }, NA = "unavailable"
 const iS = (v: U): v is S => typeof v === "string", iF = (v: U) => typeof v === "function", iA = Array.isArray
 const oJ = (v: U): v is R => !!(v && typeof v === "object" && !iA(v)), ts = (v: U) => (iS(v) ? v.trim() : ""), lo = (v: U) => ts(v).toLowerCase()
-const er = (m: S): never => { throw new Error(m) }, q = <T>(f: () => T) => { try { return f() } catch { return U0 } }
+const er = (m: S): never => { throw new Error(m) }
 const M = <K = S, V = any>() => new Map<K, V>(), kF = (a: S, b = "") => `${a}\0${b}`, nw = Date.now, pf = () => performance.now()
 const mS = (m: any) => (m.providerID && iS(m.providerID) ? `${m.providerID}/${m.id}` : m.id)
 
@@ -40,8 +40,8 @@ const nt = (e: R) => lo(e.tool).replace(/-/g, "_"), sf = (e: R) => `${e.sessionI
 const cl0 = (i: U): [U, U] => (oJ(i) ? [i.client, i.clientId] : [U0, U0])
 const pt = <V>(m: Map<S, V>, k: S, v: V, n: N) => { !m.has(k) && m.size >= n && m.delete(m.keys().next().value!); m.set(k, v) }
 const nz = <T extends object>(o: T) => (O.keys(o).length ? o : U0)
-const op0 = (o: R) => O.fromEntries(O.entries(o).filter(([, v]) => v != null && v !== false && v !== "" && v !== 0))
-const uw = (ws: readonly WorkerRecord[]) => ws.filter((w) => w.worktreePath && !w.mergedAt && w.state !== "killed")
+const op0 = (o: R) => O.fromEntries(O.entries(o).filter(([, v]) => v))
+const uw = (ws: readonly WorkerRecord[]) => ws.filter((w) => w.worktreePath && !w.mergedAt && w.state !== KL)
 const um = (ws: readonly WorkerRecord[]) => uw(ws).map(({ name, branch, worktreePath }) => ({ name, branch, worktreePath }))
 const sl0 = (ws: readonly WorkerRecord[]) => ws.filter((w) => /^(?:killed|stopped)$/.test(w.state) || (w.workspace === WK && w.mergedAt != null)).length
 const iw = (dd: S, d: S) => { const r = worktreesRoot(dd); return fs.existsSync(r) && iIR(d, r) && resolve(d) !== resolve(r) }
@@ -81,7 +81,7 @@ const lR = (r: S, rr: S): RecipeSpec => {
   RR.test(name) || b("name")
   const op = pj(resolve(rr), ".opencode"), sd = pj(op, "swarms"), fp = pj(sd, `${name}.json`), st = lS0(fp)
   if (!st) return O.hasOwn(BR, name) ? BR[name] : b(`unknown (${O.keys(BR)})`)
-  ;(!st.isSymbolicLink() && !lS0(sd)?.isSymbolicLink() && !lS0(op)?.isSymbolicLink() && iIR(fp, sd)) || b("path")
+  ;([st, lS0(sd), lS0(op)].some((x) => x?.isSymbolicLink()) || !iIR(fp, sd)) && b("path")
   ;(st.isFile() && st.size <= 16384) || b(">16KB")
   let d: any; try { d = JSON.parse(fs.readFileSync(fp, "utf8")) } catch { b("JSON") }
   const rw = oJ(d) && iA(d.workers) ? d.workers : []; (rw.length && rw.length <= 32) || b("workers")
@@ -124,7 +124,7 @@ const mR = (sw: SwarmRecord, ws: readonly WorkerRecord[], head: N, budgetPct: N,
 
 export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   if (!ctx?.session || !ctx.tool) return async () => {}
-  const dir = ctx.location?.directory || ctx.location?.project?.directory || process.cwd()
+  const lc = ctx.location, dir = lc?.directory || lc?.project?.directory || process.cwd()
   const cfg = loadConfig(dir, ctx.options), g = getRegistry(), sl = g.register(dir, ctx, cfg), dr = sl.dir
   const { sessions: ss, sessionOwners: so, runtimes: rt0, callers: cs, stoppedCoords: sc, rpcTimers: rT, lastSwarms: lS, diffCache: dC } = g
   const ds: any[] = [], dg = M<S, N>(), r0 = M<S, [S, S]>(), df = M<S, any>(), D = (s: InstanceSlot) => s.dataDirKey, P = (s: InstanceSlot) => s.dataDir, gS = (b: any): S => b.swarmId
@@ -133,7 +133,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   const H = (x: any, k: S, f: any) => tr(x?.hook?.(k, f)), T = (x: any, f: (d: any) => void) => tr(x?.transform?.((d: any) => iF(d?.add) && f(d)))
   const iD = (k: S) => g.instanceForDataDir(k), hC = () => g.hasActiveClient(), st = (s: InstanceSlot) => g.getStore(P(s), D(s))
   const rB = (s: InstanceSlot, i: S, x?: R) => readBoard(st(s), { swarmId: i, limit: 500, maxBytes: 262144, ...x })
-  const ow = (i?: S) => (i && so.get(i) ? iD(so.get(i)!) : U0) ?? sl, rq = (i: S) => ss.get(i) ?? er(NAS)
+  const ow = (i?: S) => { const k = i && so.get(i); return (k && iD(k)) || sl }, G = (i: S) => (i ? ss.get(i) : U0), rq = (i: S) => G(i) ?? er(NAS)
   const lG = (i: S) => (i ? g.getLastSwarmForSession(i) : null)
   const gr = (k: S) => rt0.get(k) as SwarmRuntime | undefined, hR = () => !!(hC() && g.rpcReg?.emit), gC = () => g.getContextForDir(dr) ?? ctx
   const bD = (k: S, i?: S) => {
@@ -149,7 +149,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
     const p = (async () => {
       const o: Record<S, WorkerDiffStat> = {}; let j = 0
       await Promise.all([0, 1, 2, 3].slice(0, us.length).map(async () => {
-        for (let w; (w = us[j++]);) { const d: any = await worktreeDiffStat({ repoRoot: rr, dataDir: P(s), worktreePath: w.worktreePath, branch: w.branch, baseRef: w.baseRef }).catch(() => 0); d && (o[w.name] = d) }
+        for (let w; (w = us[j++]);) { const d: any = await worktreeDiffStat({ ...w, repoRoot: rr, dataDir: P(s) }).catch(() => 0); d && (o[w.name] = d) }
       }))
       ;(dg.get(k) ?? 0) === gn && pt(dC, k, { at: pf(), stats: o }, 32)
       return nz(o)
@@ -169,7 +169,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
     const bs = sn.barriers ?? [], ws = sn.workers
     return mR(sn.swarm, ws, sn.head, sn.budgetPct ?? 0, bs.length, a && bs.length && rt ? bT(rt, i, bs) : [], uw(ws).length, { ...sn, ...op0({ clockPaused: !a, planView: sn.planView ?? rt?.derivePlanView?.(i) }) })
   }
-  const tR = (i: S) => { const b = ss.get(i); if (b) { const s = ow(i); rs(s); return rS(gS(b), D(s), i) }; return rL(lG(i)) }
+  const tR = (i: S) => { const b = G(i); if (b) { const s = ow(i); rs(s); return rS(gS(b), D(s), i) }; return rL(lG(i)) }
   const qC = (i: S, k: S, h?: S) => {
     if (!i || !hR()) return
     const c = h || r0.get(i)?.[1] || [...ss].find(([, b]) => gS(b) === i && b.role === CO)?.[0] || cS(lS.get(k)?.swarm)
@@ -177,21 +177,21 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
     const tm = setTimeout(() => {
       rT.delete(i); const m = r0.get(i); r0.delete(i); if (!hC()) return
       const sn = rS(i, m?.[0] ?? k, m?.[1] ?? c), t0 = cS(sn?.swarm) || m?.[1] || c
-      t0 && void g.emitRpc("changed", { sessionID: t0, snapshot: sn })
+      t0 && void g.emitRpc(CH, { sessionID: t0, snapshot: sn })
     }, 150)
     tm.unref?.(); rT.set(i, tm)
   }
   const eR = (k: S, d: U) => {
     if (!hR() || !oJ(d)) return
-    const i = iS(d.swarmId) ? d.swarmId : iS(d.id) ? d.id : "", c = cS(d) || (iA(d.sids) && iS(d.sids[0]) ? d.sids[0] : "")
-    i ? qC(i, k, c) : c && ss.get(c) && qC(gS(ss.get(c)), k, c)
+    const v = d.swarmId ?? d.id, i = iS(v) ? v : "", c = cS(d) || (iA(d.sids) && iS(d.sids[0]) ? d.sids[0] : "")
+    i ? qC(i, k, c) : c && G(c) && qC(gS(G(c)), k, c)
   }
   const rs = (s: InstanceSlot) => {
     const k = D(s), c = gr(k); if (c) return c
     const rt = createRuntime({
       store: st(s), config: s.config, recovered: g.recovered,
       getCtx: (i) => (i ? g.getContextForSession(i, s.ctx) : g.getContextForDir(s.dir)),
-      bindSession: (i, b) => g.bindSession(i, b, k), unbindSession: (i) => g.unbindSession(i), getBinding: (i) => ss.get(i),
+      bindSession: (i, b) => g.bindSession(i, b, k), unbindSession: (i) => g.unbindSession(i), getBinding: G,
       getCaller: (i) => cs.get(i), onModelChanged: (i, r) => sC(i, { model: mS(r), variant: r.variant }),
       onSwarmsChanged: (n) => g.setDirActiveCount(k, n),
       onSwarmStopped: (c0, r) => { r !== "coordinator_deleted" && capSet(sc, c0, 128) },
@@ -218,9 +218,9 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   const ro = (i: S) => rs(ow(i)), op = (i: S, k: S, ...a: U[]) => (ro(i) as any)[k](gS(rq(i)), ...a)
   const wD = async (i: S, k: S, ...a: U[]) => { const s = ow(i), d = gS(rq(i)), r = await (rs(s) as any)[k](d, ...a); bD(D(s), d); return r }
   const fn = (k: S) => (i: S, ...a: U[]) => (ro(i) as any)[k]?.(i, ...a), oF = (k: S) => (i: S, ...a: U[]) => op(i, k, ...a), wF = (k: S) => (i: S, ...a: U[]) => wD(i, k, ...a)
-  const gSt = (i: S): StatusPayload | null => { const b = ss.get(i), n = b ? ro(i).getStatus(gS(b)) : null; return n ? { ok: true, ...n, unmerged: um(n.workers) } : null }
+  const gSt = (i: S): StatusPayload | null => { const b = G(i), n = b ? ro(i).getStatus(gS(b)) : null; return n ? { ok: true, ...n, unmerged: um(n.workers) } : null }
   const sS = async (i: S, f?: B, sk?: B) => {
-    const s = ow(i), b = ss.get(i); if (!b) return { stopped: false }
+    const s = ow(i), b = G(i); if (!b) return { stopped: false }
     const rt = rs(s), sw = gS(b), stopped = await rt.stopSwarm(sw, ST, f, sk && b.role === CO), sn = rt.getStatus(sw)
     bD(D(s), sw); return { stopped, unmerged: sn ? um(sn.workers) : [] }
   }
@@ -229,31 +229,30 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   const tS = (i: S) => {
     const s = ow(i), k = D(s), c0 = iD(k) ?? s, rt: any = rs(c0), l = i ? lG(i) : lS.get(k)
     const lv = i && ss.has(i) ? U0 : lV(rt, i)
-    return [c0, rt, l, (i && ss.get(i)?.swarmId) || (bM(i, lv) && lv?.swarm?.id) || l?.swarm?.id || ""] as const
+    return [c0, rt, l, (G(i)?.swarmId) || (bM(i, lv) && lv?.swarm?.id) || l?.swarm?.id || ""] as const
   }
-  const qR = async (i: S, k: S, a: U, f: R, n: S, rK: S) => {
-    const [, rt, , tg] = tS(i); if (!tg) return { ok: false, ...f, [rK]: "", error: NAS }
-    const r = await rt[k]?.(tg, ...(iA(a) ? a : [a]))
-    return { ok: !!r?.ok, ...f, ...(n && { worker: r?.worker || n }), [rK]: iS(r?.[rK]) ? r[rK] : "", ...op0({ truncated: !!r?.truncated, error: r?.error ?? (!r ? NA : "") }) }
+  const qR = async (i: S, k: S, a: U, f: R, rK: S) => {
+    const [, rt, , tg] = tS(i), r = tg ? await rt[k]?.(tg, ...(iA(a) ? a : [a])) : U0
+    return { ok: !!r?.ok, ...f, ...(r?.worker && { worker: r.worker }), [rK]: iS(r?.[rK]) ? r[rK] : "", ...op0({ truncated: !!r?.truncated, error: tg ? r?.error ?? (!r ? NA : "") : NAS }) }
   }
   const gd = async (i: S, w0: U, sv?: B): Promise<DiffCommandReply> => {
     const w = lo(w0)
-    return WNR.test(w) ? qR(i, "getWorkerDiff", [w, !!sv], { worker: w }, w, "diff") as Promise<DiffCommandReply> : { ok: false, worker: w, diff: "", error: "invalid worker" }
+    return WNR.test(w) ? qR(i, "getWorkerDiff", [w, !!sv], { worker: w }, "diff") as Promise<DiffCommandReply> : { ok: false, worker: w, diff: "", error: "invalid worker" }
   }
-  const gp = async (i: S, q0: U) => (typeof q0 === "number" && Number.isInteger(q0) && q0 > 0 ? qR(i, "getSpoolMessage", q0, { seq: q0 }, "", "body") : { ok: false, seq: 0, body: "", error: "invalid seq" })
+  const gp = async (i: S, q0: U) => (typeof q0 === "number" && Number.isInteger(q0) && q0 > 0 ? qR(i, "getSpoolMessage", q0, { seq: q0 }, "body") : { ok: false, seq: 0, body: "", error: "invalid seq" })
   const sh = {
     ctx: { get model() { return gC().model }, get session() { return gC().session } } as V2Context, getStatus: gSt,
-    killWorker: (i: S, n: S, f?: B) => wD(i, "killWorker", n, "killed", f), mergeWorker: wF("merge") as (i: S, n: S, m: MergeMode, g?: S) => any,
+    killWorker: (i: S, n: S, f?: B) => wD(i, "killWorker", n, KL, f), mergeWorker: wF("merge") as (i: S, n: S, m: MergeMode, g?: S) => any,
     switchModel: async (i: S, n: S | undefined, m: S, f?: B) => {
-      const s = ow(i), b = ss.get(i); if (b) return rs(s).switchModel(gS(b), n, m, U0, f)
+      const s = ow(i), b = G(i); if (b) return rs(s).switchModel(gS(b), n, m, U0, f)
       if (n) er(NAS)
       const r = parseModelSpec(m, s.config.tiers) ?? er(`invalid model: ${m}`)
       await g.getContextForSession(i, s.ctx)?.session?.switchModel?.({ sessionID: i, model: r })
       sC(i, { model: mS(r), variant: r.variant }); return { ok: true, model: r }
     },
   }
-  const cl = (e: R) => oJ(e) && !g.seenHookEvents.has(e) && (g.seenHookEvents.add(e), true)
-  const wc = (e: R) => { const i = cl(e) ? sf(e) : "", b = i ? ss.get(i) : U0; if (b?.role !== W) return null; const s = ow(i); return { i, b, s, st: st(s) } }
+  const cl = (e: R) => oJ(e) && !g.seenHookEvents.has(e) && (g.seenHookEvents.add(e), true), cI = (e: R) => (cl(e) ? sf(e) : "")
+  const wb = (i: S, b: any) => { const s = ow(i); return { i, b, s, st: st(s) } }
   const pl = (x: any, t: S) => t === "board_read" && gr(D(x.s))?.isPollingRead(x.i)
   const hb = (x: any, t?: N) => heartbeatLeases(x.st, gS(x.b), x.b.name, x.s.config.lease_ttl_ms, t)
   const bS = async (s: InstanceSlot, si = ""): Promise<UiSnapshotInput> => {
@@ -278,13 +277,13 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
     },
     doctor: async (i: U) => g.diagnose(ow(ri(i))), ping: async (i: U) => (ri(i), oK), bye: async (i: U) => (g.dropClient(...cl0(i)), oK),
   })
-  ;(ss.size > s0 || fr) && g.rpcReg && await g.emitRpc("changed", { sessionID: "*", snapshot: null })
+  ;(ss.size > s0 || fr) && g.rpcReg && await g.emitRpc(CH, { sessionID: "*", snapshot: null })
   const oE = async (tp: S, d: R) => {
     if (tp === "global.disposed") return g.dropClient()
     const i = `${d.sessionID ?? (d.info as any)?.id ?? ""}`, e = tp.startsWith("session.") ? tp.slice(8) : ""
     i && (e === "deleted" ? (sc.delete(i), cs.delete(i)) : e === "agent.selected" && ts(d.agent) && sC(i, { agent: ts(d.agent) }))
     const k = i ? so.get(i) : "", s = k ? iD(k) : U0; if (!s) return
-    if (e === "moved" && iS(d.directory)) { const b = ss.get(i); if (b?.role === W && b.worktreePath) { if (!iw(P(s), d.directory)) return; b.worktreePath = d.directory } }
+    if (e === "moved" && iS(d.directory)) { const b = G(i); if (b?.role === W && b.worktreePath) { if (!iw(P(s), d.directory)) return; b.worktreePath = d.directory } }
     const rt = rs(s); if (e === "idle") return void rt.onTurnEnd?.(i)
     await rt.onEvent(tp, d); e === "execution.succeeded" && rt.onTurnEnd?.(i)
   }
@@ -292,7 +291,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   g.ensureEventPump(oE)
   await T(ctx.tool, (d) => {
     for (const x of createSwarmTools({
-      ...sh, config: cfg, resolveBinding: (i) => ss.get(i) ?? null, getCurrentModel: (i) => cs.get(i)?.model ?? null,
+      ...sh, config: cfg, resolveBinding: (i) => G(i) ?? null, getCurrentModel: (i) => cs.get(i)?.model ?? null,
       getBreakers: (i) => gr(D(ow(i)))?.getDiagSnapshot().breakers ?? [], setTitle: oF("setTitle"), setPlan: fn("setPlan"),
       stopSwarm: (i, f) => sS(i, f, true), postMessage: fn("post"), wait: fn("wait"),
       addWorker: (i, a, ca) => { const c = cs.get(i); return ro(i).addWorkers(i, a, { ...c, agent: c?.agent || ca }) },
@@ -301,7 +300,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   })
   await T(ctx.command, (d) => {
     d.add(createSwarmCommand({
-      ...sh, getRepoRoot: () => dr, stopSwarm: sS, killAll: (i, f) => wD(i, "killAll", "killed", f),
+      ...sh, getRepoRoot: () => dr, stopSwarm: sS, killAll: (i, f) => wD(i, "killAll", KL, f),
       isActive: (i) => ss.has(i), hasActiveClient: hC, listModels: (i) => ro(i).listModels?.() ?? [], getDiff: gd,
       getBoard: (i, o) => {
         const [c0, rt, l, tg] = tS(i), sn = tg ? rt.getStatus(tg) : null, sw = sn?.swarm ?? l?.swarm; if (!sw) return null
@@ -309,13 +308,13 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
         return { swarm: sw, workers: sn?.workers ?? l?.workers ?? [], leases: sn?.leases ?? [], messages: br.messages, headSeq: br.head }
       },
       diagnose: (i, p) => g[p ? "pruneDoctor" : "diagnose"](ow(i)), writeReport: (i) => g.writeReport(ow(i)),
-      respawnWorker: async (i, n, m) => { const s = ow(i), r = await (rs(s) as any).respawnWorker?.(i, n, m); bD(D(s), ss.get(i)?.swarmId); return r ?? { ok: false, error: NA } },
+      respawnWorker: async (i, n, m) => { const s = ow(i), r = await (rs(s) as any).respawnWorker?.(i, n, m); bD(D(s), G(i)?.swarmId); return r ?? { ok: false, error: NA } },
       notify: (message, variant, sessionID) => hR() && g.emitRpc("toast", { title: "Swarm", message, variant, sessionID }),
       saveCheckpoint: wF("saveCheckpoint"), listCheckpoints: oF("listCheckpoints"),
       restoreCheckpoint: (i, c, f) => wD(i, "restoreCheckpoint", c, { force: f }),
       pause: oF("pause"), resume: (i, a) => op(i, "resume", a.name, a.extend), steer: oF("steer"),
       startSwarm: async (i, { task, repoRoot, title, recipe }) => {
-        ss.get(i)?.role === W && er("workers cannot start a nested swarm"); sc.delete(i)
+        G(i)?.role === W && er("workers cannot start a nested swarm"); sc.delete(i)
         const s = ow(i), rr = repoRoot ?? s.dir, rc = recipe ? lR(recipe, rr) : null, k = D(s)
         const rt: any = rs(s), ex = rt.getSwarmBySession(i); ex || await rt.checkStartPolicy?.(i)
         const tt = (title ?? (rc ? `${rc.title ?? rc.name}${task ? `: ${aT(task)}` : ""}` : aT(task))).slice(0, 80)
@@ -323,7 +322,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
         lS.delete(k); g.acquireSwarmLock(P(s), k, sw.id).catch(() => 0)
         if (rc) {
           const { name: rN, description: rD, workers: rW } = rc
-          rt.setPlan?.(i, { goal: { title: sw.title || rN, line: rD }, threads: rW.map((w) => ({ id: w.name, title: w.role || w.name, tasks: [w.name] })) } as SwarmPlan)
+          rt.setPlan?.(i, { goal: { title: sw.title || rN, line: rD }, threads: rW.map(({ name, role }) => ({ id: name, title: role || name, tasks: [name] })) } as SwarmPlan)
           for (const w of rW) {
             const r = await rt.addWorkers(i, { ...w, brief: w.brief.replace(/\{\{task\}\}/g, () => task || rD) }, cs.get(i))
             r?.ok === false && er(`recipe ${rN}/${w.name}: ${r.reason ?? r.error ?? "failed"}`); sp.push(w.name)
@@ -335,7 +334,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   })
   await H(ctx.session, "context", (ev: R) => {
     if (!cl(ev)) return
-    const i = sf(ev), b = i ? ss.get(i) : U0, { model: m, agent, tools, system: sy, messages: ms } = ev as any
+    const i = sf(ev), b = G(i), { model: m, agent, tools, system: sy, messages: ms } = ev as any
     if (i) {
       const p: CallerContext = {}, s0 = ts(m), ag = ts(agent)
       oJ(m) && iS(m.id) ? ((p.model = mS(m)), ts(m.variant) && (p.variant = m.variant as S)) : s0 && (p.model = s0)
@@ -347,7 +346,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
     iA(sy) && (b?.role === CO ? ensureCoordinatorCharter(sy) : b?.role === W ? ensureWorkerCharter(sy) : sy.length && (rSB(sy, COORDINATOR_CHARTER), rSB(sy, WORKER_CHARTER)))
     if (iA(ms) && ms.length) { const d = b ? ro(i).buildContextDelta(i) : i && sc.delete(i) ? SN : ""; d && upsertEphemeralDelta(ms, d) }
   })
-  await H(ctx.session, "retry", async (ev: R) => { const i = cl(ev) ? sf(ev) : ""; i && ss.has(i) && await ro(i).onRetry(i, ev) })
+  await H(ctx.session, "retry", async (ev: R) => { const i = cI(ev); i && ss.has(i) && await ro(i).onRetry(i, ev) })
   await H(ctx.session, "compaction", (ev: R) => {
     if (!cl(ev)) return
     const i = sf(ev), ms = ev.messages as any[]; i && ss.has(i) && ro(i).noteCompaction(i)
@@ -360,17 +359,19 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
     }
   })
   await H(ctx.tool, "execute.before", (ev: R) => {
-    const x = wc(ev); if (!x) return; const t = nt(ev), { b, s, st: d0 } = x, { swarmId: si, name, worktreePath: wp, repoRoot: rr } = b
-    pl(x, t) || hb(x); if (!WT.test(t)) return
-    const w = rs(s).getWorker(si, name); w?.readOnly && er("read-only worker cannot write")
+    const i = cI(ev), b = G(i); if (!b) return; const t = nt(ev), wt = WT.test(t)
+    if (b.role === CO) return void (wt && er('coordinator cannot edit directly; spawn workers via swarm add (workspace:"inherit" if no git)'))
+    if (b.role !== W) return
+    const x = wb(i, b), si = gS(b), nm = b.name; pl(x, t) || hb(x); if (!wt) return
+    const w = rs(x.s).getWorker(si, nm); w?.readOnly && er("read-only worker cannot write")
     const ps = xP(ev.input ?? ev.args); ps.length || er(`write tool ${t} missing path`)
-    for (const tp of ps) { const r = checkFileAccess(d0, { swarmId: si, worker: name, repoRoot: wp ?? rr, targetPath: tp, mode: "write", requireOwnLease: w?.workspace === WK || U0 }); r.ok || er(r.reason) }
+    for (const tp of ps) { const r = checkFileAccess(x.st, { swarmId: si, worker: nm, repoRoot: b.worktreePath ?? b.repoRoot, targetPath: tp, mode: "write", requireOwnLease: w?.workspace === WK || U0 }); r.ok || er(r.reason) }
   })
   await H(ctx.tool, "execute.after", (ev: R) => {
-    const x = wc(ev); if (!x) return; const t = nt(ev), { b, s, st: d0 } = x, i = gS(b); if (pl(x, t)) return
+    const i = cI(ev), b = G(i); if (b?.role !== W) return; const x = wb(i, b), t = nt(ev), si = gS(b); if (pl(x, t)) return
     const tm = nw(); hb(x, tm)
-    d0.run("UPDATE workers SET last_activity_at=?,updated_at=? WHERE swarm_id=? AND name=?", tm, tm, i, b.name)
-    b.worktreePath && !BT.test(t) && bD(D(s), i)
+    x.st.run("UPDATE workers SET last_activity_at=?,updated_at=? WHERE swarm_id=? AND name=?", tm, tm, si, b.name)
+    b.worktreePath && !BT.test(t) && bD(D(x.s), si)
   })
   let dn = 0
   return async () => { if (dn) return; dn = 1; for (const d of ds.splice(0)) try { await d() } catch {}; await g.release(sl) }

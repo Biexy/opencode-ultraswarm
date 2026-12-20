@@ -155,18 +155,27 @@ test('charter: static v0.2.0 caps, idempotent ensure/remove system blocks, ephem
   stripSwarmTaggedParts(emptyShell);
   assert.equal(emptyShell.length, 1, 'must splice empty user shell after stripping swarm-tagged delta');
 
-  // bigboy-leash both-order: (A) bigboy ran first -> coalesce into shallow-cloned trailing ephemeral user message with \n\n (no [tool,user,user])
+  // bigboy-leash v0.5.1 guard: (A) standalone metadata.bigboyEphemeral user message is skipped (no mid-turn fake user-role wakeup push/append)
   const bbFirstLast = { role: 'user', content: [{ type: 'text', text: 'bb-only' }], metadata: { bigboyEphemeral: true } };
   const bbFirst = [{ role: 'tool', content: [{ type: 'text', text: 'turn-1' }] }, bbFirstLast];
   upsertEphemeralDelta(bbFirst, '[SWARM | after-bb]');
-  assert.equal(bbFirst.length, 2, 'must coalesce into trailing ephemeral user message instead of pushing duplicate role:user');
-  assert.equal(bbFirstLast.content.length, 1, 'must never mutate original bigboyEphemeral message in place');
-  assert.notStrictEqual(bbFirst[1], bbFirstLast);
-  assert.equal(bbFirst[1].metadata?.bigboyEphemeral, true);
-  assert.ok(bbFirst[1].content.find(isSwarmTaggedPart).text.startsWith('\n\n'));
-  stripSwarmTaggedParts(bbFirst);
-  assert.equal(bbFirst.length, 2);
-  assert.deepEqual(bbFirst[1].content, [{ type: 'text', text: 'bb-only' }]);
+  assert.equal(bbFirst.length, 2, 'must not push duplicate role:user after standalone bigboyEphemeral message');
+  assert.equal(bbFirst[1].content.length, 1, 'must skip standalone metadata.bigboyEphemeral user message');
+  assert.equal(bbFirst[1].content.some(isSwarmTaggedPart), false, 'standalone bigboyEphemeral must not receive [SWARM] part');
+
+  // (A2) user message containing only tool_result + bigboyEphemeral parts is also skipped
+  const trBbOnly = [{ role: 'user', content: [{ type: 'tool_result', content: 'ok' }, { type: 'text', text: 'bb', metadata: { bigboyEphemeral: true } }] }];
+  upsertEphemeralDelta(trBbOnly, '[SWARM | skip-tr-bb]');
+  assert.equal(trBbOnly[0].content.length, 2, 'must skip tool_result + bigboyEphemeral-only user message');
+  assert.equal(trBbOnly[0].content.some(isSwarmTaggedPart), false);
+
+  // (A3) real user prompt carrying a bigboyEphemeral part (no message-level bigboyEphemeral) still receives [SWARM] delta via shallow clone
+  const realUserBb = { role: 'user', content: [{ type: 'text', text: 'real-prompt' }, { type: 'text', text: 'bb', metadata: { bigboyEphemeral: true } }], metadata: { keep: 1 } };
+  const realUserArr = [realUserBb];
+  upsertEphemeralDelta(realUserArr, '[SWARM | real-bb]');
+  assert.notStrictEqual(realUserArr[0], realUserBb, 'must shallow-clone user prompt message');
+  assert.equal(realUserBb.content.length, 2, 'original real user message must not be mutated');
+  assert.equal(realUserArr[0].content.filter(isSwarmTaggedPart).length, 1);
 
   // Shallow-clone invariant when appending into a normal user message (original reference not mutated)
   const origContent = [{ type: 'text', text: 'user-msg' }];

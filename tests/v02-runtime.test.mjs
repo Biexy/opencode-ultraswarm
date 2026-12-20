@@ -103,12 +103,12 @@ test('v0.2.0: coordinator charter lifecycle (active/paused/solo/stop/compaction)
     assert.equal(sharedSys.filter((s) => s.text === COORDINATOR_CHARTER).length, 1);
     await host.invokeCommand('swarm', 'resume', { sessionID: 'coord-a' });
 
-    // Compaction preserves COORDINATOR_CHARTER, triggers one-shot Post-compaction pointer, and obeys both-order bigboy-leash rules
+    // Compaction preserves COORDINATOR_CHARTER, skips standalone bigboyEphemeral user message (v0.5.1 guard), and preserves clone/strip rules
     const bbLast = { role: 'user', content: [{ type: 'text', text: 'bb-note' }], metadata: { bigboyEphemeral: true } };
     const ctxEv = { sessionID: 'coord-a', system: sharedSys, tools: {}, messages: [{ role: 'user', content: [{ type: 'text', text: 'u1' }] }, bbLast] };
     await host.runContextHook(ctxEv);
     assert.equal(bbLast.content.length, 1, 'context hook must never append into bigboyEphemeral message');
-    assert.equal(ctxEv.messages.some((m) => m !== bbLast && m.content.some(isSwarmTaggedPart)), true);
+    assert.equal(ctxEv.messages.some((m) => m.content.some(isSwarmTaggedPart)), false, 'v0.5.1 must skip standalone bigboyEphemeral trailing message');
 
     const origMsg = { role: 'user', content: [{ type: 'text', text: 'plain' }], metadata: { tag: 'x' } };
     const cloneEv = { sessionID: 'coord-a', system: sharedSys, tools: {}, messages: [origMsg] };
@@ -449,8 +449,10 @@ test('v0.2.0: no-barrier deadlock detector, buildContextDelta <= 3 SQL reads, co
     store.run("UPDATE barriers SET status = 'cancelled' WHERE swarm_id = ?", sw.id);
     const wNoBar = rt.wait('c1', { since: 5 });
     assert.equal(wNoBar.parked, true);
+    // Parked coordinator silences delta (v0.5.1) before deadlock wakeup clears ws0
+    assert.equal(rt.buildContextDelta('c1'), '', 'parked coordinator must emit empty delta');
 
-    // First tick records idle start; second tick after nudgeMs fires deadlock blocker
+    // First tick records idle start; second tick after nudgeMs fires deadlock blocker and wakes c1 (clearing ws0 per #629)
     await rt.tickWatchdog();
     assert.equal(sent.length, 0);
     clock += 10_000;
@@ -458,7 +460,7 @@ test('v0.2.0: no-barrier deadlock detector, buildContextDelta <= 3 SQL reads, co
     assert.equal(sent.length, 1);
     assert.match(sent[0].text, /deadlock/i);
 
-    // buildContextDelta <= 3 SQL reads and <= 600c for coord, <= 160c for worker
+    // After wakeup turn clears ws0, buildContextDelta uses <= 3 SQL reads and <= 600c for coord, <= 160c for worker
     sqlReads = 0;
     const cd = rt.buildContextDelta('c1');
     assert.ok(sqlReads <= 3, `coord buildContextDelta used ${sqlReads} SQL reads (> 3)`);

@@ -44,7 +44,7 @@ const iS = (v: U): v is S => typeof v === "string", iN = (v: U): v is N => typeo
 const iR = (v: U): v is R => !!(v && typeof v === "object" && !iA(v)), lc = (s: S) => s.toLowerCase(), sl = <T extends S | readonly unknown[]>(a: T, n: N) => a.slice(0, n) as T
 const C = "coordinator", W = "worktree", WK = "worker", A0 = "active", Q0 = "queued", W0 = "working", I0 = "waiting", S0 = "stopped", K0 = "killed", P0 = "paused", B0 = "blocker"
 const BE = "billing_exhausted", RL = "rate_limited", NO = "network_offline" as const, RS = "restarted", DL = "deleted", CF = "coordinator_failed", DF = "dependency_failed"
-const PV = "provider" as const, I1 = "interrupted", MN = "manual" as const, SL = "stalled", FL = "failed", WT = "write" as const, DN = "done" as const, AL = "all", PR = "provider.", DY = "dirty=1"
+const PV = "provider" as const, I1 = "interrupted", MN = "manual" as const, SL = "stalled", FL = "failed", WT = "write" as const, DN = "done" as const, AL = "all", PR = "provider.", DY = "dirty=1", SY = "system" as const, ST0 = "start"
 const mS = <T = S>(a?: Iterable<T>) => new Set<T>(a)
 const HB = "hard_billing" as const, TL = "transient_rate_limit" as const, SE = "no active swarm", SI = "swarm_id=? AND ", WR = `${SI}name=?`, AP = "status IN ('active','paused')"
 const SA = "status='active'", SP = "status='paused'", PN = "pause_reason=NULL", WP = "worktree_path", D0 = ",dirty=0", SM = "switchModel", CS = "coordinator_session_id"
@@ -64,7 +64,7 @@ const EF = /without finish_reason|unexpected eof|premature close/i, RR = /rate[_
 const NT = /\b(?:E(?:NOTFOUND|AI_AGAIN|PIPE|PROTO|(?:SOCKET)?TIMEDOUT|CONN(?:RESET|REFUSED|ABORTED)|(?:HOST|NET)UNREACH)|UND_ERR_\w*(?:TIMEOUT|SOCKET|ABORTED))\b/i
 const NT2 = /ERR_(?:(?:SOCKET_CONNECTION|TLS_HANDSHAKE)_TIMEOUT|STREAM_PREMATURE_CLOSE)|FailedToOpenSocket|UnableToConnect/i
 const NT3 = /fetch failed|no such host|socket hang up|cannot connect|network(?: is)? (?:unreachable|error|down)|connection ?(?:reset|refused|closed)|tls handshake/i
-const SC: Record<S, S> = { queued: "queue", working: "work", waiting: "wait", stopped: "stop" }, PH = "Parked; end turn."
+const SC: Record<S, S> = { queued: "queue", working: "work", waiting: "wait", stopped: "stop" }, PH = "Parked; end turn (0 tools)."
 const PT: Record<S, S> = {
   network_offline: "P:net", restarted: "P:rst", billing_exhausted: "P:bill", rate_limited: "P:rl", max_turns: "P:turn",
   interrupted: "P:int", manual: "P:man", stalled: "P:stl", halted: "P:hlt", dependency_failed: "P:dep",
@@ -72,6 +72,7 @@ const PT: Record<S, S> = {
 const MH: Array<[S, S]> = [["dirty worktree", "Commit/clean."], ["dirty base", "Commit base."], ["unleased", "Revert."], ["fast-forward", "Use squash."]]
 const sD = (a: S, b: S) => { const x = path.resolve(a), y = path.resolve(b); return process.platform === "win32" ? lc(x) === lc(y) : x === y }
 const eM = (e: U) => (e instanceof Error ? e.message : S1(e)), id1 = (p: S) => `${p}_${crypto.randomBytes(6).toString("hex")}`, nf = (n: S) => `worker not found: ${n}`
+const cT = clearTimeout, fE = fs.existsSync, dF = (x: { dirtyFiles: S[] }) => x.dirtyFiles, bS = (x: { branchSha?: S | null }) => x.branchSha
 const nm0 = (v: U) => (iN(v) ? v : 0), st0 = (v: U) => (v == N0 ? N0 : S1(v)), cp = (v: N, h: N) => mn0(h, mx(0, fl0(v))), tr = (v: U) => (iS(v) ? v.trim() : "")
 const cap = (s: S, n: N) => (s.length <= n ? s : `${sl(s, n - 3)}...`), slp = (ms: N) => new Promise<void>((r) => { sT(r, ms) }), fB = <T>(a: T[]) => a.filter(Boolean)
 const cl = <T extends Ra>(o: T): T => { for (const k in o) if (o[k] === U0) delete o[k]; return o }, dl = (m: Ra, k: U) => m.delete(k), wN = (a: readonly Wk[]) => a.map((w) => w.name)
@@ -82,30 +83,30 @@ const mM0 = (mode: Mm, ok: B, reason: S, x?: Partial<MR>): MR => ({ ok, mode, cl
 const mH = (r: MergeResult) => r.ok ? U0 : Z(r.conflicts) ? "Resolve or respawn." : MH.find(([k]) => ic(r.reason ?? "", k))?.[1]
 const pI = (r: { providerID: S }) => r.providerID, vR = <T extends { variant?: S | null }>(x: T): T["variant"] => x.variant
 const mK1 = (r: Mr) => `${pI(r)}/${r.id}`, mM = <V = N, K = S>() => new Map<K, V>(), tS = (u: N, t: N) => mx(1, cl0((u - t) / 1000))
-const nP = (s: S) => s.replace(/\/+$/, ""), pN = (p: S, r: S) => (iS(p) && p.trim() ? nRp(p.trim(), r)?.replace(/\/+$/, "") ?? N0 : N0)
+const nP = (s: S) => s.replace(/\/+$/, ""), pN = (p: S, r: S) => { const t = tr(p); return t ? nRp(t, r)?.replace(/\/+$/, "") ?? N0 : N0 }
 const dfs = (ad: Map<S, S[]>, s0: readonly S[]) => { const sn = mS(), sk = [...s0]; while (Z(sk)) { const c = sk.pop()!; if (!sn.has(c)) { sn.add(c); for (const n of ad.get(c) ?? []) sk.push(n) } }; return sn }
 const bB = (b: { dn: S[]; fd: S[]; pd: S[]; bl?: PI; sv: R }, barrier?: S) => cl({
   barrier_broken: true, barrier, reason: b.bl?.reason, provider: b.bl?.provider, model: b.bl?.model,
-  failed: b.fd, done: b.dn, pending: b.pd, salvage: Object.keys(b.sv).length ? b.sv : U0, hint: "Check status or respawn.", })
+  failed: b.fd, done: b.dn, pending: b.pd, salvage: Object.keys(b.sv).length ? b.sv : U0, hint: "Check status." })
 const mR = <T>(r: R): T => {
   const o: R = {}
   for (const [k, v] of oE(r)) {
-    if (k === "seq_head" || (/^(?:pause_reason|paused_at|plan_json|deps_json)$/.test(k) && v == N0)) continue
+    if (k === "seq_head" || (/^(?:pause|plan|deps)/.test(k) && v == N0)) continue
     if (k === "wait_for_json") o.waitFor = jP(S1(v || "[]"))
     else if (k === "plan_json" || k === "deps_json") try { const a = jP(S1(v)); if (k[0] === "p" || (iA(a) && Z(a))) o[k[0] === "p" ? "plan" : "deps"] = a } catch {}
     else o[k.replace(/_([a-z])/g, (_, c) => c.toUpperCase())] = BC.has(k) ? !!v : (v ?? N0) }
   return o as T }
 const pMS = (sp: S, ts: Record<S, S> = {}, ev?: S): Mr | null => {
-  const t = sp.trim(), ci = !ic(t, "/") ? t.indexOf(":") : -1, b0 = ci > 0 ? sl(t, ci) : "", t0 = iS(ts[t]) ? ts[t] : ""
-  const h = !t0 && b0 && iS(ts[b0]) ? ts[b0] : "", rw = (t0 || h || t).trim(), s = rw.indexOf("/"); if (s <= 0 || s === Z(rw) - 1) return N0
-  const rt = rw.slice(s + 1), c = rt.indexOf(":"), v = ev?.trim() || (h ? t.slice(ci + 1).trim() : "") || (c > 0 ? rt.slice(c + 1) : "")
+  const t = tr(sp), ci = !ic(t, "/") ? t.indexOf(":") : -1, b0 = ci > 0 ? sl(t, ci) : "", t0 = iS(ts[t]) ? ts[t] : ""
+  const h = !t0 && b0 && iS(ts[b0]) ? ts[b0] : "", rw = tr(t0 || h || t), s = rw.indexOf("/"); if (s <= 0 || s === Z(rw) - 1) return N0
+  const rt = rw.slice(s + 1), c = rt.indexOf(":"), v = tr(ev) || (h ? tr(t.slice(ci + 1)) : "") || (c > 0 ? rt.slice(c + 1) : "")
   return cl({ providerID: sl(rw, s), id: c > 0 ? sl(rt, c) : rt, variant: v || U0 }) }
 const fMR = async (ctx: V2 | undefined, ms = 2_000): Promise<R[] | null> => {
   const md = ctx?.model; if (typeof md?.list !== "function") return N0; let tm: Tm | undefined
   try {
     const rw = await Promise.race([Promise.resolve(md.list()), new Promise<never>((_, j) => { tm = sT(() => j(0), ms); tm.unref?.() })])
     return iA(rw) ? rw : iR(rw) && iA(rw.data) ? rw.data : N0
-  } catch { return N0 } finally { if (tm) clearTimeout(tm) } }
+  } catch { return N0 } finally { if (tm) cT(tm) } }
 const eP = (err: U) => {
   const o = (v: U): R => (iR(v) ? v : {}), e = o(err), ca = o(e.cause), rp = o(e.response), xs = [e, o(e.data), ca, o(ca.cause), rp]
   const t = S1(e.type ?? xs[1].type ?? ca.type ?? e.name ?? ""), gU = (c: U) => { if (!ori && iS(c)) { const u = UR.exec(c); if (u) try { const p = new URL(u[0]); if (/^https?:$/.test(p.protocol)) ori = p.origin } catch {} } }
@@ -114,8 +115,8 @@ const eP = (err: U) => {
     if (!st) st = iN(x.status) ? x.status : iN(x.statusCode) ? x.statusCode : 0
     if (iS(x.code) && x.code) cd += ` ${x.code}`; if (iS(x.message) && x.message) m += ` ${x.message}`; gU(x.url) }
   if (iS(e.reason) && e.reason) m += ` ${e.reason}`; if (rp.body != N0) try { m += ` ${iS(rp.body) ? rp.body : jS(rp.body)}` } catch {}
-  m = iS(err) ? err : m.trim(); gU(m)
-  return { t, st, cd: cd.trim(), m, eno: cd.trim().split(/\s+/).find((x) => EN.test(x)), hst: st >= 100 && st <= 599 ? fl0(st) : U0, ori } }
+  m = iS(err) ? err : tr(m); gU(m); const c0 = tr(cd)
+  return { t, st, cd: c0, m, eno: c0.split(/\s+/).find((x) => EN.test(x)), hst: st >= 100 && st <= 599 ? fl0(st) : U0, ori } }
 const cPE = (err: U): ProviderErrorInfo => {
   const { t, st, cd, m } = eP(err), r = t || (st ? `HTTP ${st}` : cap(m || "provider error", 80)), mk = (kind: ProviderErrorKind, scope: "provider" | "model" = PV) => ({ kind, scope, reason: r })
   if (s2(t, PR) && BT.test(t.slice(9))) return mk(HB, t === `${PR}model-budget-limit` ? "model" : PV)
@@ -145,7 +146,7 @@ const cRt = (d: RuntimeDeps) => {
   const iU = (p: S | null | undefined) => p === BE || p === RL || p === CF
   const iL = (w: Wk) => w.state !== K0, iRn = (w: Wk) => iP(w) && (pZ(w) === NO || pZ(w) === RS), rM = () => globalThis.performance?.now() ?? Date.now()
   const bs = mM(), wg = mS(), cd = mS(), sl0 = mS(), cw = mM<CW>(), lp = mM<{ s: N; m: B }>(), pl = mM<PL>(), cm = mM<1>(), id0 = mM(), qp = mM<QP>(), svL = mM<S[]>(), pmp = mS(), pmR = mS(), pTm = mM<Tm>(), lLn = mM<N>()
-  const ex = mM<EX>(), pr = mM<PI>(), cf = mM(), rc = mM(), ws0 = mM(), tg = mM(), sv = mM<Si>(), rP = mS(), cD = mM<S>(), pO = mS(), vc = mM<Set<S> | null>(), pM = mM<Mr>(), rec = d.recovered ?? mS(), dg: De[] = []
+  const ex = mM<EX>(), pr = mM<PI>(), cf = mM(), rc = mM(), ws0 = mM(), tg = mM(), sv = mM<Si>(), rP = mS(), cD = mM<S>(), pO = mS(), vc = mM<Set<S> | null>(), pM = mM<Mr>(), si = mM<N>(), rec = d.recovered ?? mS(), dg: De[] = []
   const cnt: Dct = { rpc_drops: 0, send_err: 0, prune_err: 0, pump_err: 0, ckpt_err: 0, sse_bp_drops: 0, git_err: 0 }
   let vAt = 0, oAt = 0, pSt = 0, flp = 0, lRs = 0, nTm: Tm | null = N0
   const nw = () => (d.now ? d.now() : Date.now()), mn = () => (d.now ? d.now() : rM()); let lW = nw(), lM = mn()
@@ -172,8 +173,8 @@ const cRt = (d: RuntimeDeps) => {
     if (i.kind === NO) { const o = eP(e).ori; if (o && pO.size < 8) pO.add(o) }; return i }
   const rx = (t: S, s?: S) => rSc(t, { extraPatterns: rPt, policyRedact: (x) => aPR(x, s) })
   const pm = (swarmId: S, sender: S, kind: Mk, mentions: S[], text: S, replyTo: N | null = N0, sessionId?: S) => pMg(st, { swarmId, sender, kind, mentions, text, replyTo, sessionId, redactOptions: { extraPatterns: rPt } })
-  const sy = (i: S, t: S, m: S[] = [], k: Mk = "system") => pm(i, "system", k, m, t, N0, gs(i)?.coordinatorSessionId), sB = (i: S, m: S) => sy(i, `@${C} [blocker] ${m}`, [C], B0)
-  const bE = async (i: S, t: S, sk = false) => { sB(i, t); const br = await eB(i), sw = wA(i); if (!sk && !br.w.has(C) && sw && cC(i, cS(sw))) await wk(i, C, t, { fc: true }) }
+  const sy = (i: S, t: S, m: S[] = [], k: Mk = SY) => pm(i, SY, k, m, t, N0, gs(i)?.coordinatorSessionId), sB = (i: S, m: S) => sy(i, `@${C} [blocker] ${m}`, [C], B0)
+  const bE = async (i: S, t: S, sk = false) => { sB(i, t); const br = await eB(i), sw = wA(i); if (!sk && !br.w.has(C) && sw && cC(i, cS(sw))) await wF(i, t, { fc: true }) }
   const us = (i: S, c: S, ...v: U[]) => qr(`UPDATE swarms SET ${c},updated_at=? WHERE id=?`, ...v, nw(), i), uw = (i: S, n: S, c: S, ...v: U[]) => qr(`UPDATE workers SET ${c},updated_at=? WHERE ${WR}`, ...v, nw(), i, n)
   const pw = (i: S, n: S, s: S, p: S | null, x = "") => uw(i, n, `state='${s}',pause_reason=?${x}`, p), pS = (i: S, r: S) => ps(i, U0, r)
   const pW = async (i: S, sw: Sw | null, w: Wk, s1: S, p: S, svT: S | 0, fm: (r: S) => S, sk = false) => {
@@ -194,20 +195,26 @@ const cRt = (d: RuntimeDeps) => {
   const gPk = (i: S) => {
     const c = cw.get(i); if (c) return c; const r = q(`SELECT after_seq,notify ${FB}waiter=? AND ${PK} LIMIT 1`, i, C); if (!r) return U0
     const v: CW = { s: +(r.after_seq ?? 0), m: r.notify !== "0", d: false }; pt(cw, i, v, 256); return v }
-  const pC = (i: S, s: N, m: B, t = nw()) => { dl(cd, i); pt(cw, i, { s, m, d: false }, 256); pt(lp, i, { s, m }, 256); sPk(i, s, m, t) }
-  const mB = (s: S) => pt(bs, s, mn(), 256), dS = (s: S) => { for (const x of [bs, wg, pl, cm, rc, ws0, tg]) dl(x, s) }
+  const pC = (i: S, s: N, m: B, t = nw()) => { const o = cw.get(i); dl(cd, i); pt(cw, i, { s, m: o?.d ? o.m : m, d: !!o?.d }, 256); pt(lp, i, { s, m }, 256); sPk(i, s, m, t) }
+  const mB = (s: S) => pt(bs, s, mn(), 256), dS = (s: S) => { for (const x of [bs, wg, pl, cm, rc, ws0, tg, si]) dl(x, s) }
   const dC = (i: S, c?: CW, f?: B) => { if (c) c.d = true; else if (f) cS0(cd, i, 256) }, inF = (s: S) => bs.has(s) || wg.has(s)
   const ins = (sw: Sw, w: Wk, wp: B) => iWt(wO(rR(sw), w, wp) as any)
   const rmW = (rr: S | null, wp: S, br: S | null) => rmW0({ ...wO(rr), worktreePath: wp, branch: br, deleteBranch: true }).catch(() => ({ removed: false, branchDeleted: false }))
+  const cP = (i: S) => { const t = pTm.get(i); if (t) { cT(t); dl(pTm, i) } }
+  const drC = async (id: S, s: S, f?: 1) => {
+    const c = cw.get(id)
+    if (!cE(s) && !cD.has(id)) { const wd = dl(cd, id); if (c?.d) { await wk(id, C); return }; if (wd) { await wF(id, U0, { fc: true }); return } }
+    if (f) await pSc(id); else oT(s) }
+  const wF = (i: S, t?: S, o?: WO) => wk(i, C, t, o)
   const kCl = async (id: S, n: S, s0: S, wp: S | null, br: S | null, rr: S, del = 1) => {
     const k = bk(id, n); dl(qp, k); dl(pM, k); rl(id, n, "kill"); dB(id, n, 1)
     if (s0 && !s2(s0, "queued:")) { await iN0(s0); dS(s0); ub(s0); await sc(s0, "remove")?.catch(zV) }
     if (wp) await rmW(rr, wp, br); if (del) qr(`DELETE ${FW}${WR}`, id, n) }
   const tS0 = async (sw: Sw, w: Wk, rsn: S) => {
-    const wp = wP(w); if (!iW(w) || !wp || !fs.existsSync(wp)) return N0
+    const wp = wP(w); if (!iW(w) || !wp || !fE(wp)) return N0
     try { const i = await sWt({ ...wO(rR(sw)), swarmId: sw.id, workerName: w.name, worktreePath: wp, reason: rsn } as any); if (i) { pt(sv, bk(sw.id, w.name), i); dg1("SALVAGE_OK", rsn, sw.id, w.name) }; return i }
     catch (e) { cnt.git_err += 1; dg1("SALVAGE_FAIL", rsn, sw.id, w.name, e); return N0 } }
-  const wCk = async (sw: Sw, w: Wk) => { const i = await ins(sw, w, true); return { i, ok: mA(w) != N0 && w.mergedBranchSha != N0 && i.branchSha === w.mergedBranchSha, dt: i.exists && !i.clean } }
+  const wCk = async (sw: Sw, w: Wk) => { const i = await ins(sw, w, true); return { i, ok: mA(w) != N0 && w.mergedBranchSha != N0 && bS(i) === w.mergedBranchSha, dt: i.exists && !i.clean } }
   const sf = (i: S) => { const r = qS("id=?", i); return r ? { sw: mR<Sw>(r), h: +(r.seq_head ?? 0), rd: +(r.coord_read_seq ?? 0) } : N0 }, gs = (i: S) => sf(i)?.sw ?? N0, pmR0 = (s: S, v?: S) => pMS(s, trs, v)
   const rSw = (s?: S, act = 0): Sw | null => {
     if (s === "") return N0
@@ -240,7 +247,7 @@ const cU8 = (s: S, n = 65536) => {
     return ts.map(({ id, title, tasks }) => {
       const mw: Wk[] = [], sn = mS(); let u = 0, d0 = 0, b = 0, a = 0, m = 0
       for (const k of tasks ?? []) {
-        const t = lc(k.trim()); if (!t) continue; const e = ws.find((w) => w.name === t), ms = e ? [e] : ws.filter((w) => mH0(w.name, t))
+        const t = lc(tr(k)); if (!t) continue; const e = ws.find((w) => w.name === t), ms = e ? [e] : ws.filter((w) => mH0(w.name, t))
         if (Z(ms)) for (const w of ms) { if (!sn.has(w.name)) { sn.add(w.name); mw.push(w) } } else u++ }
       for (const w of mw) {
         const { state: t, pauseReason: p, mergedAt: x, name: n } = w, iw = iW(w), dn = ds.has(n)
@@ -301,7 +308,7 @@ const cU8 = (s: S, n = 65536) => {
   const rPb = async () => {
     const ls = qaS(`${SP} AND pause_reason=?`, NO); if (!Z(ls)) { oAt = pSt = flp = 0; return }
     let ok = false; const ac = new AbortController(), tm = sT(() => ac.abort(), 3_000); tm.unref?.()
-    try { const r = await fetch(pO.values().next().value ?? "https://models.dev", { method: "HEAD", redirect: MN, signal: ac.signal }); ok = r.status >= 200 && r.status < 500 } catch {} finally { clearTimeout(tm) }
+    try { const r = await fetch(pO.values().next().value ?? "https://models.dev", { method: "HEAD", redirect: MN, signal: ac.signal }); ok = r.status >= 200 && r.status < 500 } catch {} finally { cT(tm) }
     if (!ok) { pSt = mn0(pSt + 1, 2); aPb(); return }
     const ts = nw(), dt = oAt > 0 ? mx(0, ts - oAt) : 0; oAt = pSt = 0; lRs = ts; if (dt > 0) for (const e of ex.values()) { e.u += dt; e.m += dt }
     for (const sw of ls) if (pZ(sw) !== MN && !(await iSH(cS(sw)))) { if (sw.pausedAt == N0 && dt > 0) shf(sw.id, dt, ts); dg1("NETWORK_RECOVERED", "probe", sw.id); await rs(sw.id, U0, false, true) } }
@@ -320,8 +327,8 @@ const cU8 = (s: S, n = 65536) => {
     const rq = { callerSessionId: s, rootSessionId: s, swarmId: "", worker: C, agent: d.getCaller?.(s)?.agent ?? "", workspace: cfg.default_workspace, activeCount: 0 }
     const pd: Array<Promise<[Dc, S] | null>> = [], H: [Dc, S] = ["POLICY_HALT", "halted"]
     const go = (fn: () => U, ok: (v: U) => [Dc, S] | null, e0: (e: U) => [Dc, S]) => {
-      let r: U; try { r = fn() } catch (e) { const x = e0(e); dg1(x[0], "start"); th(x[1]) }
-      if (typeof (r as any)?.then === "function") pd.push((r as any).then(ok, e0)); else { const x = ok(r); if (x) { dg1(x[0], "start"); th(x[1]) } } }
+      let r: U; try { r = fn() } catch (e) { const x = e0(e); dg1(x[0], ST0); th(x[1]) }
+      if (typeof (r as any)?.then === "function") pd.push((r as any).then(ok, e0)); else { const x = ok(r); if (x) { dg1(x[0], ST0); th(x[1]) } } }
     for (const x of p0) {
       go(() => x.isHalted?.(s), (v) => (v ? H : N0), () => H)
       go(() => x.canSpawn?.(rq), (v) => (v === false || (iR(v) && "allowed" in v && !v.allowed) ? ["POLICY_DENY", (iR(v) && st0(v.reason)) || `deny ${x.id}`] : N0), (e) => ["POLICY_DENY", `${x.id}: ${eM(e)}`]) }
@@ -334,7 +341,7 @@ const cU8 = (s: S, n = 65536) => {
         if (q("SELECT status FROM barriers WHERE id=?", bi)?.status !== "open") return N0
         const s0 = bSt(id, wf, as ?? 0, wt); if (!Z(s0.fd) && Z(s0.dn) !== Z(wf)) return N0
         const b0 = Z(s0.fd) > 0; if (b0) cBr("id=?", bi); else qr("UPDATE barriers SET status='fired',fired_at=? WHERE id=?", nw(), bi)
-        const nt = jS(b0 ? bB(s0, bi) : { barrier_met: true, barrier: bi, done: wf }); sy(id, `@${who} ${nt}`, [who], b0 ? B0 : "system"); return { bl: s0.bl, nt } })
+        const nt = jS(b0 ? bB(s0, bi) : { barrier_met: true, barrier: bi, done: wf }); sy(id, `@${who} ${nt}`, [who], b0 ? B0 : SY); return { bl: s0.bl, nt } })
       if (!o) continue; f.push(bi)
       const sw = gs(id); if (!(who === C && ((o.bl && sw && cE(cS(sw)) && !nFb(N0)) || cD.has(id))) && await wk(id, who, o.nt, { fc: true })) w.add(who) }
     return { f, w } }
@@ -347,7 +354,7 @@ const cU8 = (s: S, n = 65536) => {
       if (await iSH(cs)) return false
       const s0 = isC ? (c ? c.s : x!.rd) : w!.waitSince, p0 = ur(id, n, s0, isC ? (c ? c.m : true) : w!.mentionsOnly); if (!Z(p0) && !nt) return false
       const d0 = fWD({ headSeq: hS(id), state: sw.status, budgetPct: bP(sw), posts: p0, note: nt })
-      if (isC) { if (c) c.d = false; dl(cd, id); dl(cw, id); dl(lp, id); cPk(id) } else uw(id, n, `${SW}${D0},${LA}`, nw())
+      if (isC) { if (c) c.d = false; dl(cd, id); dl(cw, id); dl(lp, id); dl(ws0, cs); cPk(id) } else uw(id, n, `${SW}${D0},${LA}`, nw())
       mB(s); await sn(s, d0.text, "queue"); const m = d0.deliveredMaxSeq > 0 ? d0.deliveredMaxSeq : s0
       if (isC) aC(id, m); else { if (m > 0) uw(id, n, LR, m); dl(id0, id) }; return true
     } catch (e) {
@@ -366,7 +373,7 @@ const cU8 = (s: S, n = 65536) => {
       const { directory: dr, workspace: lw0, branch: br, baseRef: lr0 } = loc; wp = lw0 === W ? dr : N0
       const aq = (ps: S[], m: Lm) => {
         const r = aL(id, n, loc!.repoRoot ?? rr, ps, m, lw0, ts)
-        if (!r.ok) throw Object.assign(new Error(r.reason), { conflicts: [r.conflict ? `${r.conflict.path || "."} conflicts with ${r.conflict.worker}:${r.conflict.path || "."}` : r.reason], hint: "WT leases hold till merge/kill." })
+        if (!r.ok) throw Object.assign(new Error(r.reason), { conflicts: [r.conflict ? `${r.conflict.path || "."} conflicts with ${r.conflict.worker}:${r.conflict.path || "."}` : r.reason], hint: "Leases hold." })
         return r.leases }
       tx(() => {
         if (ad) { svW(id, ad.name); rl(id, ad.name, "kill"); pw(id, ad.name, K0, "adopted", D0); if (!iQ(ad)) { dS(sI(ad)); ub(sI(ad)) } }
@@ -387,7 +394,7 @@ const cU8 = (s: S, n = 65536) => {
   const pSc = async (id: S): Promise<void> => {
     if (pmp.has(id)) { pmR.add(id); return }; const sw = wA(id); if (!sw || await iSH(cS(sw))) return; pmp.add(id)
     try {
-      const cs = cS(sw); if ((cd.has(id) || cw.get(id)?.d) && cC(id, cs)) await wk(id, C, U0, { fc: true })
+      const cs = cS(sw); if ((cd.has(id) || cw.get(id)?.d) && cC(id, cs)) await wF(id, U0, { fc: true })
       const ws = lw(id), mc = mC(), fS = mS(), wm = new Map(ws.map((w) => [w.name, w])), ds = dSk(id); let wN0 = cSt(ws).wk, s0L = 0
       const mt = (x: S) => { const w = wm.get(x); return ds.has(x) || !!(w && mA(w) != N0) }
       for (const { name: n, state: t, dirty: dy, sessionId: s1, model: m } of ws) if (t === I0 && dy && !inF(s1) && wN0 < mc) {
@@ -407,7 +414,7 @@ const cU8 = (s: S, n = 65536) => {
     } catch (e) { cnt.pump_err++; dg1("PUMP_ERR", "pump", id, U0, e) } finally { dl(pmp, id); if (dl(pmR, id)) queueMicrotask(() => { void pSc(id) }) } }
   const kW = async (id: S, nm: S, rsn = K0, f = false) => {
     const sw = gs(id), one = async (w: Wk) => {
-      const { name: n, branch: br } = w, wp = wP(w), bK = (error: S, df?: S[]) => cl({ ok: false as B, error, branch: br, worktreePath: wp, dirtyFiles: df?.length ? df : U0, hint: "Merge or force:true." })
+      const { name: n, branch: br } = w, wp = wP(w), bK = (error: S, df?: S[]) => cl({ ok: false as B, error, branch: br, worktreePath: wp, dirtyFiles: df?.length ? df : U0, hint: "Merge/force." })
       const dn = async (salvage?: Si) => {
         dB(id, n, 2); dl(ws0, cS(sw!)); sy(id, `killed ${n} (${rsn}${salvage ? `, salvaged ${salvage.refName}` : ""})`)
         await eB(id); er(id); await pSc(id); return cl({ ok: true as B, killed: n, salvage }) }
@@ -415,8 +422,8 @@ const cU8 = (s: S, n = 65536) => {
       if (iW(w) && (wp || br) && !f && iL(w)) {
         const z = await rD(sw!, w); if (z.e) return bK(`inspect failed: ${z.e}`)
         const { i, ok, dt } = z; if (mA(w) != N0 && (dt || !ok)) clM(id, n)
-        if (dt) return bK(`dirty worktree (${Z(i.dirtyFiles) || "unverified"})`, i.dirtyFiles)
-        if (!ok && (i.aheadCount > 0 || !!(br && ((i.exists && !i.branchSha) || (i.branchSha && !i.baseSha))))) return bK(`unmerged commits (${i.aheadCount})`) }
+        if (dt) return bK(`dirty worktree (${Z(dF(i)) || "unverified"})`, dF(i))
+        if (!ok && (i.aheadCount > 0 || !!(br && ((i.exists && !bS(i)) || (bS(i) && !i.baseSha))))) return bK(`unmerged commits (${i.aheadCount})`) }
       const sv0 = (f ? await tS0(sw!, w, "force_kill") : N0) ?? U0; await rt(sw!, w, K0, true); return dn(sv0) }
     const w = sw ? gw(id, nm) : N0; if (!sw) return eO(nf(nm)); if (w) return one(w)
     const sh = lw(id).filter((x) => iL(x) && mH0(x.name, lc(nm))); if (!Z(sh)) return eO(nf(nm))
@@ -425,13 +432,13 @@ const cU8 = (s: S, n = 65536) => {
     return cl({ ok: !Z(blocked) as B, killed: Z(killed) === 1 && !Z(blocked) ? killed[0] : killed, blocked: Z(blocked) ? blocked : U0, error: blocked[0]?.error }) }
   const stS = async (id: S, rsn = "stopped", f = false, skC = false) => {
     const sw = gs(id); if (!sw) return false; const aW = lw(id), cs = cS(sw), qA = aW.filter((w) => !iQ(w)), sids = [cs, ...qA.map(sI)], lv = aW.filter(iL)
-    const p0 = pTm.get(id); if (p0) { clearTimeout(p0); dl(pTm, id) }; dl(lLn, id); dl(pmR, id)
+    cP(id); dl(lLn, id); dl(pmR, id)
     us(id, `status='stopped',${PN},paused_at=NULL`); cBr(`${SI}status IN ('open','parked')`, id)
     const toI = [...(!skC ? [cs] : []), ...lv.filter((w) => !iQ(w)).map(sI)]; if (Z(toI)) await Promise.all(toI.map(iN0))
     const drs = mM<B>(); let aD = false
     for (const w of lv) {
       let dr = f && iW(w) && !!wP(w)
-      if (!dr && iW(w) && wP(w) && mA(w) != N0) try { const { i, ok, dt } = await wCk(sw, w); if ((ok || (!i.exists && !i.branchSha && w.mergedBranchSha != N0)) && !dt) dr = true; else clM(id, w.name) } catch { clM(id, w.name) }
+      if (!dr && iW(w) && wP(w) && mA(w) != N0) try { const { i, ok, dt } = await wCk(sw, w); if ((ok || (!i.exists && !bS(i) && w.mergedBranchSha != N0)) && !dt) dr = true; else clM(id, w.name) } catch { clM(id, w.name) }
       if (dr) aD = true; drs.set(w.name, dr) }
     if (aD && Z(toI)) await slp(150)
     for (const w of lv) { const dr = drs.get(w.name) === true; if (f && dr) await tS0(sw, w, "force_stop"); await rt(sw, w, S0, dr, true) }
@@ -444,7 +451,7 @@ const cU8 = (s: S, n = 65536) => {
     return true }
   const ps = async (id: S, nm?: S, rsn: S = MN) => {
     if (nm) { const w = gw(id, nm); if (!w) return NF; if (!iL(w) || wS(w) || iP(w)) return NP; pw(id, nm, P0, rsn); if (!iQ(w)) await iN0(sI(w)); er(id); return OK }
-    const sw = gs(id); if (!sw || sS(sw)) return NF; const wP0 = sP(sw), p = wP0 ? (pZ(sw) ?? rsn) : rsn, t0 = pTm.get(id); if (t0) { clearTimeout(t0); dl(pTm, id) }
+    const sw = gs(id); if (!sw || sS(sw)) return NF; const wP0 = sP(sw), p = wP0 ? (pZ(sw) ?? rsn) : rsn; cP(id)
     us(id, `${SP},pause_reason=?,paused_at=COALESCE(paused_at,?)`, p, nw()); dl(cw, id); dl(cd, id); cPk(id); dl(cD, id)
     const rw = lw(id).filter(wK); for (const w of rw) pw(id, w.name, P0, rsn)
     await Promise.all([iN0(cS(sw)), ...rw.map((w) => iN0(sI(w)))]); if (rsn === NO) aPb()
@@ -468,7 +475,7 @@ const cU8 = (s: S, n = 65536) => {
     if (nm && n > 0 && wA(id) && !lw(id).some(iRn)) dl(rec, id)
     await eB(id); await pSc(id); const cs = cS(sw), cc = gPk(id), toC = (m: BoardReadItem) => !Z(m.mentions) || ic(m.mentions, C) || ic(m.mentions, AL)
     const wC = wR0 === NO || iU(wR0) || (!hB(id, C) && ur(id, C, cc ? cc.s : (sf(id)?.rd ?? 0), false).some((m) => (m.kind === B0 && toC(m)) || (m.kind === DN && (cc?.m === false || toC(m)))))
-    if (!nm && !inF(cs) && !cE(cs) && wC && await wk(id, C, nt, { fc: true })) n++
+    if (!nm && !inF(cs) && !cE(cs) && wC && await wF(id, nt, { fc: true })) n++
     if (!nm || n > 0) er(id); return (nm ? !n && !ext : a0 && !ext && !n) ? NP : OK }
   const cRf = (s: S, { role, swarmId: i, name: n }: Sb, evM?: U) => {
     const r = rO(evM); if (r) return r; const c = role === WK ? gw(i, n) : d.getCaller?.(s); return c?.model ? pmR0(c.model, vR(c) ?? U0) : N0 }
@@ -481,7 +488,7 @@ const cU8 = (s: S, n = 65536) => {
         sy(id, `${name} fallback ${f.k}`); dg1("MODEL_HOP_OK", "hop", id, wn); return nx
       } catch (e) { dg1("MODEL_HOP_FAIL", "hop", id, wn, e) } } }
   const sCk = async (id: S, o: { label?: S; reason: S; protectId?: S }) => {
-    const x = sf(id); if (!x) th(SE); const sw = x.sw, ts = nw(), cid = id1("ck"), l0 = sl(S1(o.label ?? "").replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ").trim(), 64)
+    const x = sf(id); if (!x) th(SE); const sw = x.sw, ts = nw(), cid = id1("ck"), l0 = sl(tr(S1(o.label ?? "").replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ")), 64)
     const lb = l0 ? sl(rx(l0, cS(sw)), 64) : N0, gi = await tGH(rR(sw), dd), ws = []
     for (const { name, state, workspace, branch, worktreePath, mergedAt: ma, mergedBranchSha: ms, model, variant } of sl(lw(id), 64))
       ws.push({ name, state, workspace, branch, branchSha: gi && branch ? await gC0(rR(gi), branch) : N0, worktreePath, mergedAt: ma ?? N0, mergedSha: ms ?? N0, model, variant })
@@ -506,12 +513,12 @@ const cU8 = (s: S, n = 65536) => {
       const am = () => mM0(m, true, "already merged", { commit: mc0 ?? U0 }); if (!br || !wp) return am()
       const z = await rD(sw!, w!); if (z.e) return mM0(m, false, `inspect failed: ${z.e}`)
       const { i, ok, dt } = z; if (ok && !dt) return am(); clM(id, n)
-      return dt ? mM0(m, false, "dirty worktree after merge", { dirtyFiles: i.dirtyFiles, violations: i.dirtyFiles.map((f: S) => `dirty worktree: ${f}`), hint: MH[0][1] })
+      return dt ? mM0(m, false, "dirty worktree after merge", { dirtyFiles: dF(i), violations: dF(i).map((f: S) => `dirty worktree: ${f}`), hint: MH[0][1] })
         : mM0(m, false, "committed after merge", { hint: "Respawn." }) }
     if (!iW(w!) || !wp || !br) th(`worker ${n} no worktree`)
     if (m !== "check") try { await sCk(id, { reason: "pre_merge", label: `pre-merge ${n}` }) } catch (e) {
-      cnt.ckpt_err++; dg1("PREMERGE_CKPT_FAIL", "merge", id, n, e); return mM0(m, false, `pre-merge ckpt failed: ${eM(e)}`, { hint: "Fix git state." }) }
-    const tip = async () => (await ins(sw!, w!, false).catch(zN))?.branchSha ?? N0, pre = m !== "check" ? await tip() : N0
+      cnt.ckpt_err++; dg1("PREMERGE_CKPT_FAIL", "merge", id, n, e); return mM0(m, false, `pre-merge ckpt failed: ${eM(e)}`, { hint: "Fix git." }) }
+    const tip = async () => { const z = await ins(sw!, w!, false).catch(zN); return z ? bS(z) ?? N0 : N0 }, pre = m !== "check" ? await tip() : N0
     const r = await mWt({ ...(wO(rR(sw!), w!, true) as any), mode: m, leasedPaths: lHW(st, id, n, nw()), message: g })
     if (r.ok && m !== "check") {
       rl(id, n, "merge"); uw(id, n, "merged_at=?,merged_commit=?,merged_branch_sha=?", nw(), r.commit ?? N0, pre ?? await tip())
@@ -519,7 +526,7 @@ const cU8 = (s: S, n = 65536) => {
     const h = mH(r); return h ? { ...r, hint: h } : r }
   const cB = async (id: S) => {
     sC(); const sw = wA(id); if (!sw) return; const p = bP(sw)
-    if (p >= 100) { await pS(id, "budget"); sB(id, `budget ${rn0(p)}% paused (/swarm resume --extend)`); await wk(id, C, "budget paused", { fc: true, ap: true }) }
+    if (p >= 100) { await pS(id, "budget"); sB(id, `budget ${rn0(p)}% paused (--extend)`); await wk(id, C, "budget paused", { fc: true, ap: true }) }
     else if (p >= 80 && !sw.budgetWarned) { qr("UPDATE swarms SET budget_warned=1 WHERE id=?", id); sy(id, `@${C} budget ${rn0(p)}%.`, [C]) } }
   const fD = async (id: S) => { const r = cD.get(id); if (r && !cSt(lw(id)).wk) { dl(cD, id); await pS(id, r) } }
   const kA = async (id: S, rsn = K0, f = false) => {
@@ -553,7 +560,7 @@ const cU8 = (s: S, n = 65536) => {
     const ths = []
     for (const r of p0.threads) {
       if (!iR(r)) return fl("bad thread"); const tid = sl(tr(r.id), 32), tt = ct(r.title, 120); if (!tid || !tt) return fl("need id+title")
-      ths.push(cl({ id: tid, title: tt, goal: ct(r.goal, 160) || U0, tasks: iA(r.tasks) ? sl([...mS(fB(r.tasks.filter(iS).map((x) => lc(x.trim()))))], 64) : [] })) }
+      ths.push(cl({ id: tid, title: tt, goal: ct(r.goal, 160) || U0, tasks: iA(r.tasks) ? sl([...mS(fB(r.tasks.filter(iS).map((x) => lc(tr(x)))))], 64) : [] })) }
     const gt = iS(p0.goal) ? ct(p0.goal, 120) : iR(p0.goal) ? ct(p0.goal.title, 120) : ""
     return dn(cl({ goal: gt ? cl({ title: gt, line: iR(p0.goal) ? ct(p0.goal.line, 160) || U0 : U0 }) : U0, threads: ths })) }
   const gWD = async (s: S, nm: S, sv0 = false): Promise<{ ok: B; worker: S; diff: S; truncated?: B; error?: S }> => {
@@ -576,12 +583,12 @@ const cU8 = (s: S, n = 65536) => {
     const { name: rN, brief: rB0, tasks: tks, leases: rL, readLeases: rR0, readOnly: ro, variant: rV } = r, rBr = r.baseRef || r.base_ref || r.adopt
     const rSh = r.shardLeases ?? r.shard_leases, rDp = r.dependsOn ?? r.depends_on, tn = tks?.length ?? 0, n = tn || (r.n ?? 1)
     const ns = Array.from({ length: n }, (_, i) => (n > 1 || tn ? `${rN}-${i + 1}` : rN)), ws = lw(id), { wk: wk0, kl } = cSt(ws), mc = mC()
-    const lim = !tn && n > 1 && !r.homogeneous ? "n>1 needs tasks/homogeneous" : n < 1 || n > 64 ? "1..64 shards"
-      : sw!.spawnsThisTurn + n > 64 ? "max_spawns (64)" : Z(ws) - kl + n > cfg.max_total ? `max_total (${cfg.max_total})` : ""
-    if (lim) return fl(lim); const cal = ca ?? d.getCaller?.(s), wsM: Wm = r.workspace ?? cfg.default_workspace, ag = (r.agent || cal?.agent || "").trim()
+    const lim = !tn && n > 1 && !r.homogeneous ? "n>1 needs tasks" : n < 1 || n > 64 ? "1..64 shards"
+      : sw!.spawnsThisTurn + n > 64 ? "max 64" : Z(ws) - kl + n > cfg.max_total ? `max_total (${cfg.max_total})` : ""
+    if (lim) return fl(lim); const cal = ca ?? d.getCaller?.(s), wsM: Wm = r.workspace ?? cfg.default_workspace, ag = tr(r.agent || cal?.agent)
     const tm = r.tier ? trs[r.tier] : U0, rawM = r.model ?? tm ?? cal?.model, inh = !r.model && !tm && !!cal?.model
     for (const nm of ns) {
-      aVN(nm); const e = ws.find((w) => w.name === nm); if (e) return fl(`worker exists: ${nm}`, U0, e.state === K0 ? `Retired; use ${nm}-2.` : U0)
+      aVN(nm); const e = ws.find((w) => w.name === nm); if (e) return fl(`worker exists: ${nm}`, U0, e.state === K0 ? `Use ${nm}-2.` : U0)
       const dc = await cPS({ callerSessionId: s, rootSessionId: cs, swarmId: id, worker: nm, agent: ag, workspace: wsM, activeCount: wk0 })
       if (!dc.allowed) { dg1("POLICY_DENY", "add", id, nm); return fl(dc.reason ?? `denied ${nm}`) } }
     const dp = rDp?.length ? xPl(ws, rDp) : []
@@ -599,16 +606,16 @@ const cU8 = (s: S, n = 65536) => {
       for (const rw of xs ?? []) {
         const x = pN(rw, rr); if (x === N0) { cfs.push(`bad lease: ${rw}`); continue }
         for (const l of act) if ((!adW || l.worker !== adW.name) && !depA.has(l.worker) && (m === WT || l.mode === WT) && pOv(x, l.path)) cfs.push(`${rw} conflicts with ${l.worker}:${l.path}`)
-        if (m === WT) { if (bW.some(([o, p]) => o !== wn && pOv(x, p))) cfs.push("no shared write leases"); bW.push([wn, x]) } } }
+        if (m === WT) { if (bW.some(([o, p]) => o !== wn && pOv(x, p))) cfs.push("shared write lease"); bW.push([wn, x]) } } }
     let mr = rawM ? pmR0(rawM, rV) : N0, fi = 0
     if (mr) {
       if (inh && !rV) { const iv = vR(mr) ?? (cal ? vR(cal) : U0); if (iv === "max") { if (ro) mr.variant = "high"; else delete mr.variant } else if (iv && !vR(mr)) mr.variant = iv }
       const mk = mK1(mr), e = isE(mk)
       if (e) { const al = nFb(mk); if (!al) cfs.push(`${mk} exhausted (${e.r}, retry in ${tS(e.u, nw())}s)`); else { mr = fV(mr, al.r, await gV(s, al.k)); fi = al.i + 1 } }
       else if (inh && vR(mr)) { const vs = await gV(s, mk); if (vs !== N0) mr = fV(mr, mr, vs) } }
-    const hint = !tn && rB0.trim().length < 40 ? "Brief <40c." : U0
+    const hint = !tn && Z(tr(rB0)) < 40 ? "Brief <40c." : U0
     if (r.dryRun) return cl({ ok: !Z(cfs), dryRun: true, names: ns, workspace: wsM, conflicts: cfs, hint: !Z(cfs) ? hint : U0 })
-    if (Z(cfs)) return fl(cfs[0], cfs, ic(cfs[0], "exhausted") ? "Check models." : U0)
+    if (Z(cfs)) return fl(cfs[0], cfs, ic(cfs[0], "exhausted") ? "Models." : U0)
     if (!oS(s)?.create) return fl("no session.create")
     let pP: U; try { const x = await sc(s, "get") as Ra, y = x?.data ?? x; if (iR(y)) pP = y.permissions ?? y.permission } catch {}
     const out: Wk[] = [], ts = nw(), dOk = !Z(dp) || dp.every((x) => dMt(id, x)); let wN0 = wk0, spn = 0, ln0 = 0, aQ = 0
@@ -626,12 +633,12 @@ const cU8 = (s: S, n = 65536) => {
     clD(id); er(id); if (aQ && dOk) void pSc(id); return cl({ ok: true as B, workers: out, hint }) }
   const rSp = async (s: S, dN: S, md?: S) => {
     const sw = rSw(s, 1); if (!sw) return fl(SE); if (sw.status !== A0) return fl(`swarm ${sw.status}`)
-    const dn = lc(dN.trim()), dw = gw(sw.id, dn); if (!dw) return fl(nf(dN))
+    const dn = lc(tr(dN)), dw = gw(sw.id, dn); if (!dw) return fl(nf(dN))
     if (wK(dw) || wI(dw) || sQ(dw)) return fl(`worker ${dn} is ${dw.state}`)
     const exN = mS(wN(lw(sw.id))), m0 = /^(.+)-(\d+)$/.exec(dn), b0 = sl(m0 ? m0[1] : dn, 20)
     let k0 = m0 ? +m0[2] + 1 : 2; while (exN.has(`${b0}-${k0}`)) k0++
     const bm = q(`SELECT m.body ${FX}AND m.kind='brief' AND mm.target=? ORDER BY m.seq DESC LIMIT 1`, sw.id, dn)
-    const br = iS(bm?.body) ? bm.body.replace(new RegExp(`^@${dn}\\s+`, "i"), "").trim() : `Resume @${dn}.`
+    const br = iS(bm?.body) ? tr(bm.body.replace(new RegExp(`^@${dn}\\s+`, "i"), "")) : `Resume @${dn}.`
     const ls0 = iW(dw) ? alL(sw.id, dn) : lHW(st, sw.id, dn, nw()), model = tr(md) || (dw.model && !isE(dw.model) ? dw.model : U0)
     const r = await addW(cS(sw), { name: `${b0}-${k0}`, brief: br, workspace: dw.workspace, baseRef: dn, adopt: dn, model, agent: dw.agent || U0, readOnly: dw.readOnly, leases: Z(ls0) ? ls0 : U0 })
     return r.ok ? { ok: true as B, replaced: dn, worker: (r as Ra).workers?.[0], workers: (r as Ra).workers } : r }
@@ -664,15 +671,15 @@ const cU8 = (s: S, n = 65536) => {
     haltSession: async (s: S) => {
       const b = gB(s), r = !b ? qS(`${CS}=? AND ${SA} LIMIT 1`, s) : N0, sw = b ? gs(b.swarmId) : r ? mR<Sw>(r) : N0
       return sw && sA(sw) ? (dg1("POLICY_HALT", "halt", sw.id), (await pS(sw.id, "halted")).ok) : false },
-    syncModelFromContext: smf, onTurnEnd: oT, checkStartPolicy: async (s: S) => { const e = await cPl(s); if (e) { dg1(e[0], "start"); th(e[1]) } },
+    syncModelFromContext: smf, onTurnEnd: oT, checkStartPolicy: async (s: S) => { const e = await cPl(s); if (e) { dg1(e[0], ST0); th(e[1]) } },
     setTitle: (i: S, t: S) => { us(i, "title=?", sl(rx(t, gs(i)?.coordinatorSessionId), 120)); const sw = gs(i); if (sw) es(sw); return sw },
     setPlan: sPl, derivePlanView: (s: S) => { const sw = rSw(s); return sw ? dPv(sw, lw(sw.id)) : [] }, pumpScheduler: pSc,
     respawnWorker: rSp, getWorkerDiff: gWD, getSpoolMessage: gSp, applyControl: aCt,
     scheduleWake: wk, killWorker: kW, stopSwarm: stS, pause: ps, resume: rs, merge: mg, mergeWorker: mg, saveCheckpoint: sCk,
     listCheckpoints: (id: S) => qaL(`${FC}${OD} LIMIT 16`, id).map(mR<Ck>), noteCoordModelSwitch: nCM, pendingTargets: (i: S, ts: readonly S[], a = 0) => bSt(i, ts, a).pd,
     dispose: () => {
-      if (nTm) { clearTimeout(nTm); nTm = N0 }; for (const t of pTm.values()) clearTimeout(t)
-      for (const x of [bs, wg, cw, lp, cd, sl0, pl, cm, id0, ex, pr, cf, rc, ws0, tg, sv, svL, qp, pmp, pmR, pTm, lLn, rP, cD, pO, vc, pM]) x.clear()
+      if (nTm) { cT(nTm); nTm = N0 }; for (const t of pTm.values()) cT(t)
+      for (const x of [bs, wg, cw, lp, cd, sl0, pl, cm, id0, ex, pr, cf, rc, ws0, tg, sv, svL, qp, pmp, pmR, pTm, lLn, rP, cD, pO, vc, pM, si]) x.clear()
       dg.length = 0; if (!d.recovered) rec.clear(); vAt = oAt = pSt = flp = lRs = 0 },
     noteBoardRead: (s: S, i: S, a: R | undefined, r: Pick<ReadBoardResult, "head" | "messages" | "nextSince">) => {
       if (a?.status === true) return U0; const sq = iA(a?.seqs) && Z(a.seqs) > 0, h0 = iN(a?.since), b = gB(s)
@@ -682,9 +689,10 @@ const cU8 = (s: S, n = 65536) => {
       const e0 = !Z(r.messages), g = e0 ? "0" : `${a?.since ?? ""}|${a?.kind ?? ""}|${a?.from ?? ""}|${r.nextSince}`, p = pl.get(s), n = p && p.i === i && p.h === r.head && p.g === g ? p.n + 1 : 1
       pt(pl, s, { i, h: r.head, n, g }); return n < 3 ? U0 : sl(`${e0 ? "No posts" : "Repeat"} (${n}x #${r.head}); swarm_wait({since:${r.head}}).`, 100) },
     buildContextDelta: (s: S) => {
-      const b = gB(s), x = b ? sf(b.swarmId) : N0; if (!b || !x) return ""; const { sw, h, rd } = x, pc = cp(rn0(bP(sw)), 999)
+      const b = gB(s); if (!b || (b.role === C && (ws0.get(s) ?? 0) > 0)) return ""
+      const x = sf(b.swarmId); if (!x) return ""; const { sw, h, rd } = x, pc = cp(rn0(bP(sw)), 999)
       if (b.role === WK) {
-        const w = gw(sw.id, b.name)
+        const w = gw(sw.id, b.name); if (w && wI(w) && inF(s)) return ""
         return cap(`[SWARM | you=${b.name} | head=#${h} | ${w?.state ?? sw.status} | read=#${w?.lastReadSeq ?? 0} | budget=${pc}%${(w?.readOnly ? "|ro" : "") + (w && iW(w) ? "|wt" : "")}]`, 160) }
       const ws = lw(sw.id), bs0 = brs(sw.id), { wk: wk0, kl, qd } = cSt(ws), lv = ws.filter(iL), um = wN(lv.filter((w) => wP(w) && !mA(w)))
       const ls = [`[SWARM ${sw.id} | head=#${h} | unread=${mx(0, h - rd)} | read=#${rd} | ${sw.status} | budget=${pc}% | conc=${wk0}/${mC()}${qd ? ` | q=${qd}` : ""}]`]
@@ -723,7 +731,7 @@ const cU8 = (s: S, n = 65536) => {
       if (pv) return bd(mR<Sw>(pv)); const ts = nw(), id = id1("sw"), cb = cfg.budget
       iQ0("INTO swarms", `id,title,repo_root,${CS},created_at,updated_at,max_minutes,max_tokens,max_cost_usd`,
         id, sl(rx(i.title ?? "", cs), 120), path.resolve(rR(i)), cs, ts, ts, i.maxMinutes ?? cb.max_minutes, i.maxTokens ?? cb.max_tokens, i.maxCostUsd ?? cb.max_cost_usd ?? N0)
-      const sw = bd(gs(id)!); syN(); es(sw); if (pD) void pD.then((e) => { if (e) { dg1(e[0], "start", id); return pS(id, "halted") } }).catch(zV); return sw },
+      const sw = bd(gs(id)!); syN(); es(sw); if (pD) void pD.then((e) => { if (e) { dg1(e[0], ST0, id); return pS(id, "halted") } }).catch(zV); return sw },
     addWorkers: addW,
     post: async (s: S, i: { text: S; kind?: Mk; replyTo?: N | null }) => {
       const { name: n0, role, swarmId: id } = rB(s), C0 = role === C, T = nw(), L = wN(lw(id).filter(iL))
@@ -747,8 +755,8 @@ const cU8 = (s: S, n = 65536) => {
       if (v) er(id); const B = !C0 && !S.has(C) && hB(id, C), cs = sw ? cS(sw) : "", tC = !Z(m) || M.has(C)
       let c = gPk(id); if (!c && B) { c = { s: x?.rd ?? 0, m: true, d: false }; pt(cw, id, c, 256) }
       if (!C0 && !S.has(C) && !cE(cs) && !cD.has(id) && ((k === B0 && tC) || (!B && (!c ? M.has(C) : (!c.m || M.has(C)))))) {
-        const nt = k === B0 && !Z(m) ? fBF(message) : U0
-        if (c) { if (await wk(id, C, nt)) woke.push(C); else if (cs && inF(cs)) q0.push(C) } else if (cs && inF(cs)) { cS0(cd, id, 256); q0.push(C) } else if (await wk(id, C, nt, { fc: true })) woke.push(C) }
+        const nt = k === B0 && !Z(m) ? fBF(message) : U0; if (nt && c) c.m = false
+        if (c) { if (await wF(id, nt)) woke.push(C); else if (cs && inF(cs)) q0.push(C) } else if (cs && inF(cs)) { cS0(cd, id, 256); q0.push(C) } else if (await wF(id, nt, { fc: true })) woke.push(C) }
       if (k === DN && A) await pSc(id)
       const hint = Z(u) ? `Unknown: ${sl(u, 2).join(",")}` : a ? "@all coord-only." : Z(woke) || Z(q0) || Z(f) ? U0
         : Z(m) ? "Not woken." : !C0 && k === DN ? "Tag peer." : k === "post" && ws.some(wI) ? "No @mention." : U0
@@ -756,7 +764,7 @@ const cU8 = (s: S, n = 65536) => {
     wait: (s: S, i: WaitInput): WaitResult => {
       const { swarmId: id, name: n, role } = rB(s), x = sf(id); if (!x) th(SE); dl(pl, s)
       const h = x.h, C0 = role === C, m = i.mentionsOnly !== false, u = C0 ? x.rd : (gw(id, n)?.lastReadSeq ?? 0), H = iN(i.since)
-      const o = (v: N) => (!H && h > 0 ? `Pass since=${v}.` : U0); let q0 = cp(H ? i.since! : u, h), a: N | undefined
+      const o = (v: N) => (!H && !i.waitFor?.length && h > 0 ? `Pass since=${v}.` : U0); let q0 = cp(H ? i.since! : u, h), a: N | undefined
       const R0 = (z: Partial<WaitResult>): WaitResult => cl({ parked: false, since: q0, head: h, nextSince: h, ...z })
       if (i.waitFor?.length) {
         const W1 = lw(id), ts = xPl(W1, i.waitFor), K = mS(wN(W1)), uk = ts.filter((t) => !K.has(t))
@@ -771,9 +779,9 @@ const cU8 = (s: S, n = 65536) => {
       } else { const ms = ur(id, n, q0, m); if (Z(ms)) { const l = ms[Z(ms) - 1].seq; if (C0) aC(id, l); else uw(id, n, LR, l); return R0({ nextSince: l, messages: ms, hint: o(l) }) } }
       if (C0) {
         pC(id, q0, m); const k = (ws0.get(s) ?? 0) + 1; pt(ws0, s, k, 256); er(id)
-        if (k >= 2) { if (k >= 3) void iN0(s); return R0({ ok: false, parked: true, after_seq: a, error: "STOP_TURN_NOW", hint: k >= 3 ? "Interrupted spin." : PH }) }
-        return R0({ parked: true, after_seq: a, hint: o(h) ?? PH }) }
-      uw(id, n, `${ST},wait_since=?,mentions_only=?${D0}`, q0, m ? 1 : 0); er(id); return R0({ parked: true, after_seq: a, hint: o(h) }) },
+        if (k >= 2) { if (k >= 3) { pt(si, s, mn(), 256); void iN0(s) }; return R0({ ok: false, parked: true, after_seq: a, error: "STOP_TURN_NOW", hint: k >= 3 ? "Interrupted spin." : PH }) }
+        return R0({ parked: true, after_seq: a, hint: PH }) }
+      uw(id, n, `${ST},wait_since=?,mentions_only=?${D0}`, q0, m ? 1 : 0); er(id); return R0({ parked: true, after_seq: a, hint: PH }) },
     killAll: kA,
     steer: async (id: S, n: S, t: S) => {
       const w = gw(id, n); if (!w || !iL(w) || iQ(w)) return false; qB(id, n); sy(id, `@${n} [steer] ${t}`, [n])
@@ -794,8 +802,8 @@ const cU8 = (s: S, n = 65536) => {
       if (Z(R1) && !o.force) return eO(`working workers active (${wN(R1).join(",")}); --force`)
       const M = new Map((iA(p.workers) ? p.workers : []).map((w) => [S1(w.name ?? ""), w]))
       for (const w of W1) {
-        const rw = M.get(w.name), sh = rw?.branchSha ? S1(rw.branchSha) : "", wp = wP(w)
-        if (sh && w.branch?.startsWith("ultraswarm/") && wp && fs.existsSync(wp) && await gH(sh)) { const e = await ct(wp, sh, w.name); if (e) return eO(e) } }
+        const rw = M.get(w.name), sh = rw && bS(rw) ? S1(bS(rw)) : "", wp = wP(w)
+        if (sh && w.branch && s2(w.branch, "ultraswarm/") && wp && fE(wp) && await gH(sh)) { const e = await ct(wp, sh, w.name); if (e) return eO(e) } }
       const L = mS(wN(W1)), T = nw(), C0 = lL(id, T), K = (iA(p.leases) ? p.leases : []).filter((l) => l?.mode === WT && iS(l.worker) && L.has(l.worker) && iS(l.path))
       for (let i = 0; i < Z(K); i++) {
         const l = K[i], x = nP(l.path), c = (C0 as Ra[]).concat(sl(K, i)).find((y: Ra) => y.worker !== l.worker && pOv(x, nP(y.path)))
@@ -822,9 +830,9 @@ const cU8 = (s: S, n = 65536) => {
       const s = S1(a?.sessionID ?? a?.info?.id ?? ""), b = s ? gB(s) : U0; if (!b || !s2(t, "session.")) return
       const T = nw(), { swarmId: id, name: n, role } = b, v = t.slice(8), x = s2(v, "execution.") ? v.slice(10) : "", C0 = role === C
       const W1 = () => gw(id, n), S2 = () => gs(id), L1 = () => lw(id)
-      if (x && x !== "started") { dl(bs, s); dl(rc, s) }
+      if (x && x !== "started") { dl(bs, s); dl(rc, s); if (x !== I1) dl(si, s) }
       if (x === "started") {
-        if (!C0) { const w = W1(); if (w && iP(w) && pZ(w) === MN) { dl(bs, s); void iN0(s); return } }
+        dl(si, s); if (!C0) { const w = W1(); if (w && iP(w) && pZ(w) === MN) { dl(bs, s); void iN0(s); return } }
         pt(tg, s, (tg.get(s) ?? 0) + 1, 256); mB(s)
         if (!C0) { dB(id, n); uw(id, n, `${SW},${PN},${LA},nudge_count=0`, T); hb(id, n, T) } else { dl(ws0, s); if (cw.get(id)?.d) cS0(cd, id, 256); dl(cw, id); cPk(id); us(id, `${TN}=0`) }
         er(id)
@@ -836,11 +844,11 @@ const cU8 = (s: S, n = 65536) => {
           else if (w) {
             if (wK(w) && !wg.has(s)) uw(id, n, `${ST},${WM}`)
             const kb = bk(id, n), pm0 = pM.get(kb); if (pm0) { dl(pM, kb); await swM(id, n, pm0, U0, true) }
-            if (w.dirty) await wk(id, n); await fD(id); await pSc(id) }
-        } else { const wd = dl(cd, id), c = cw.get(id); if (c?.d) await wk(id, C); else if (wd && !cD.has(id)) await wk(id, C, U0, { fc: true }); else oT(s) }
+            if (!pm0 && w.dirty) await wk(id, n); await fD(id); await pSc(id) }
+        } else await drC(id, s)
         await cB(id)
       } else if (x === FL) {
-        const eo = a?.error ?? a?.reason ?? "execution failed", w = C0 ? N0 : W1(), f = cE0(eo), sw = S2()
+        const eo = a?.error ?? a?.reason ?? FL, w = C0 ? N0 : W1(), f = cE0(eo), sw = S2()
         const m0 = sl(eM(a?.error?.message ?? eo), 160), cur = cRf(s, b, a?.model), ck = cur ? mK1(cur) : N0, rsn = f.kind === HB ? BE : f.kind === TL ? RL : ""
         if (C0 && (!sw || sS(sw) || (sP(sw) && pZ(sw) === (rsn || (f.kind === NO ? NO : CF))))) return
         if (f.kind === NO) {
@@ -865,6 +873,8 @@ const cU8 = (s: S, n = 65536) => {
         } else await pW(id, sw, w, S0, FL, FL, (r) => `${n} failed${r}: ${m0}`)
       } else if (x === I1) {
         if (a?.reason === "shutdown") return
+        const it = si.get(s); dl(si, s)
+        if (it !== U0 && mn() - it < 15_000) { dl(ws0, s); const sw = C0 ? S2() : N0; if (sw && sA(sw) && !cE(cS(sw))) await drC(id, s, 1); return }
         if (C0) { const sw = S2(); if (sw && sA(sw) && L1().some(wK)) { await pS(id, I1); await eB(id) } }
         else { const w = W1(); if (w && wK(w)) await pW(id, N0, w, P0, I1, 0, () => `${n} interrupted.`); else if (w && wI(w) && w.dirty) await wk(id, n) }
       } else if (v === "step.ended") {
@@ -885,13 +895,13 @@ const cU8 = (s: S, n = 65536) => {
       for (const [s, t] of [...bs]) if (M - t >= g) { dl(bs, s); const b = gB(s); dg1("BUSY_EXPIRED", "watchdog", b?.swarmId, b?.role === WK ? b.name : U0) }
       for (const s0 of qaS(SA)) {
         const id = s0.id; if (j > 0) shf(id, j, T); const sw = j > 0 ? (gs(id) ?? s0) : s0, c = cS(sw); if (await iSH(c)) { await pS(id, "halted"); continue }
-        pEL(st, id, T); await cB(id); if (gs(id)?.status !== A0) continue; await eB(id); await pSc(id); const w0 = lw(id)
+        pEL(st, id, T); await cB(id); if (!wA(id)) continue; await eB(id); await pSc(id); const w0 = lw(id)
         if (!Z(w0) && !brs(id).length && !inF(c) && T - mx(sw.createdAt, sw.updatedAt) >= mx(120_000, d0)) { await stS(id, "idle_empty"); continue }
         for (const w of w0) {
           const { name: n, state: t, sessionId: s1, lastActivityAt: l, nudgeCount: nc } = w
           if (t === I0 && w.dirty && !inF(s1)) { await wk(id, n); continue }; if (t !== W0 || T - l < d0) continue; const k = bk(id, n)
           if (nc < 2 && T - l < d0 * 2) {
-            try { await sn(s1, `[SWARM WATCHDOG] Idle ${rn0((T - l) / 1000)}s; report or [blocker].`, "steer"); uw(id, n, `nudge_count=nudge_count+1,${LA}`, T); continue }
+            try { await sn(s1, `[SWARM] Idle ${rn0((T - l) / 1000)}s; report/[blocker].`, "steer"); uw(id, n, `nudge_count=nudge_count+1,${LA}`, T); continue }
             catch (e) { sE("watchdog", id, n, e) } }
           if (!sl0.has(k)) { cS0(sl0, k, 256); await iN0(s1); await pW(id, sw, w, P0, SL, SL, (r) => `${n} stalled (nudges=${nc}${r})`) } }
         const w1 = lw(id), { wk: a, wt: b, ps: p, qd: q0 } = cSt(w1), dk = `${id}:deadlock`; if (a > 0) { dl(id0, id); continue }; if (!(b + p + q0)) continue
@@ -910,8 +920,8 @@ const cU8 = (s: S, n = 65536) => {
             z = `[stall] unanswered @${n} #${u.seq} (${t}${r ? `:${r}` : ""}); /swarm model ${n}`; break }
           if (z === N0) {
             const u = mQ("kind IN ('done','post') AND mentions_json='[]'")
-            z = u ? `[stall] unaddressed #${u.seq} (${u.sender} ${u.kind}); no @mention` : `[stall] deadlocked (0 working, ${b} waiting, ${p} paused${h ? ", open barrier" : ""})` }
-          if (z) { cS0(sl0, dk, 256); dg1("STALL_DETECTED", "watchdog", id); sB(id, z); await wk(id, C, z, { fc: true }) } } } }, } }
+            z = u ? `[stall] unaddressed #${u.seq} (${u.sender} ${u.kind})` : `[stall] deadlock (${b}w/${p}p${h ? "/br" : ""})` }
+          if (z) { cS0(sl0, dk, 256); dg1("STALL_DETECTED", "watchdog", id); sB(id, z); await wF(id, z, { fc: true }) } } } }, } }
 export { pMS as parseModelSpec, fMR as fetchModelRows, cPE as classifyProviderError, cRt as createRuntime }
 export type SwarmRuntime = ReturnType<typeof cRt>; type Rt<K extends keyof SwarmRuntime> = Awaited<ReturnType<SwarmRuntime[K]>>
 export type CtrlResult = Rt<"pause">; export type KillAllResult = Rt<"killAll">; export type RestoreResult = Rt<"restoreCheckpoint">

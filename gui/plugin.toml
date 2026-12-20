@@ -1,6 +1,6 @@
 id = "opencode-ultraswarm"
 name = "UltraSwarm"
-version = "0.5.0"
+version = "0.5.1"
 contract = "1.15"
 description = "Swarm sidebar, native OpenCode Desktop right-pane board cockpit, and zero-LLM controls for opencode-ultraswarm."
 entry = "init.js"

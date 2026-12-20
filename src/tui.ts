@@ -6,10 +6,10 @@ import { SWARM_RPC, type RpcChanged, type RpcSnapshot, type RpcToast, type RpcWo
 
 type P = Record<string, unknown>
 type SM = Map<string, RpcSnapshot | null>
-const CAP = 128, W = 37, PM = 24e4, BG = "backgroundColor", BL = "billing_exhausted", PS = "paused", WT = "worktree"
+const CAP = 128, PM = 24e4, BG = "backgroundColor", BL = "billing_exhausted", PS = "paused", WT = "worktree"
 const FX: P = { flexShrink: 0 }, BD: P = { ...FX, attributes: 1 }, H: P = { flexDirection: "row", ...FX }
 const SR: P = { flexShrink: 1, minWidth: 0, truncate: true }, FL: P = { flexGrow: 1, ...SR }
-const RW: P = { flexDirection: "row", gap: 1, minWidth: 0 }, CL: P = { flexDirection: "column", minWidth: 0, paddingBottom: 1 }
+const RW: P = { flexDirection: "row", gap: 1, minWidth: 0 }, CL: P = { flexDirection: "column", width: "100%", minWidth: 0, paddingBottom: 1 }
 const P0: P = { paddingLeft: 0 }, P1: P = { paddingLeft: 1 }, P2: P = { paddingLeft: 2 }
 const PT: Record<string, string> = {
   [BL]: "bill", rate_limited: "rl", network_offline: "net", restarted: "rst",
@@ -58,6 +58,8 @@ const iL = (e?: any) => e?.button === undefined || e.button === 0
 const oD = (f: () => void) => (e?: any) => { if (iL(e)) f() }
 const sz = (s: string) => (s ? s.length + 1 : 0)
 const sf = (f: () => unknown) => { try { Promise.resolve(f()).catch(() => {}) } catch {} }
+const nP = (v: unknown) => { const x = typeof v === "function" ? v() : v; return typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.floor(x) : 0 }
+const cW0 = (n: number) => Math.max(24, Math.min(48, n))
 const iB = (r: any, e: any) => r.screenX != null && e?.x != null && e.y != null && e.x >= r.screenX && e.x < r.screenX + r.width && e.y >= r.screenY && e.y < r.screenY + r.height
 const el = (t: string, p: P, ...ks: unknown[]) => {
   const n = createElement(t)
@@ -140,15 +142,17 @@ export async function setup(ctx: any): Promise<() => Promise<void>> {
 
   const off = ctx.ui.slot({
     append: "sidebar.content",
-    render: (props: { sessionID?: string | (() => string | undefined) }) => {
+    render: (props: { sessionID?: string | (() => string | undefined); width?: number | (() => number | undefined) }) => {
       let st: any = null
       try { const s = ctx.storage?.store?.("view", { initial: { open: true, settled: false } }); if (s?.[0] && typeof s[1] === "function") st = s } catch {}
+      const [bW, setBW] = createSignal(0)
       const gF = (k: "open" | "settled" | "post") => (k !== "post" && st ? (k === "open" ? st[0].open !== false : !!st[0][k]) : uS()[k])
       const tF = (k: "open" | "settled" | "post") => oD(() => {
         if (k !== "post" && st) sf(() => st[1]((m: any) => { m[k] = !gF(k) }))
         else setUS((v: { open: boolean; settled: boolean; post: boolean }) => ({ ...v, [k]: !v[k] }))
       })
-      const rt = el("box", { flexDirection: "column" })
+      const rt = el("box", { flexDirection: "column", width: "100%", minWidth: 0 })
+      setProp(rt, "onSizeChange", () => { if (dead) return; const w = nP((rt as P).width); if (w && w !== bW()) setBW(w) })
       insert(rt, () => {
         const sid = typeof props?.sessionID === "function" ? props.sessionID() : props?.sessionID
         aS = sid ?? ""
@@ -158,6 +162,8 @@ export async function setup(ctx: any): Promise<() => Promise<void>> {
         const ip = !!(sp && s0?.status === "stopped" && (sp.postStop || um > 0))
         if (!sp || !s0 || (s0.status !== "active" && s0.status !== "paused" && !ip)) { setProp(rt, "visible", false); return null }
         setProp(rt, "visible", true)
+        const prW = nP(props?.width), rtW = nP(bW() || (rt as P).width), sbW = nP(ctx.ui?.sidebarWidth), rnW = nP(ctx.renderer?.width)
+        const W = cW0(prW || rtW || sbW || (rnW ? (rnW <= 48 ? rnW : Math.min(37, Math.round(rnW * 0.28))) : 37))
         const th = ctx.theme, t0 = th?.text, fb = t0?.feedback, bg = th?.background, df = th?.diff, sx = th?.syntax, ws = sp.workers
         const L = ctx.themeMode === "light", sOk = fb?.success?.base, cI = L ? "#1D5FD6" : fb?.info?.base, lt = (a: unknown, b: unknown) => (L ? a ?? b : b)
         const cOk = L ? (df?.text?.added ?? (sOk ? th?.decrease?.(sOk, 3) : sOk) ?? sOk) : sOk
@@ -179,20 +185,23 @@ export async function setup(ctx: any): Promise<() => Promise<void>> {
         }
         if (ip) {
           const pC = `#${sp.head} · ${mA ? `${mA}wt✓` : `${ws.length}w`}`
+          const pN0 = pN && W - 9 - pC.length >= sz(pS) ? pN : 0, pM = W - 9 - pC.length - (pN0 ? sz(pS) : 0)
           hd = rw(
             { onMouseDown: tF("post") }, tx("✓", um ? cW : cOk, FX), tx("Swarm", t0?.base, BD),
-            tx(clp(um ? `done · ${um}u` : "done", Math.max(1, W - 9 - pC.length - sz(pS))), um ? cW : cM, FL), pN, tx(pC, cM, FX),
+            pM > 0 && tx(clp(um ? `done · ${um}u` : "done", pM), um ? cW : cM, FL), pN0, tx(pC, cM, FX),
           )
         } else {
           const sg = s0.status === PS && s0.pauseReason ? PT[s0.pauseReason] ?? "" : ""
           const pG = pn ? `!${pn}` : "", uS0 = um ? `${um}u` : "", bt = pG && uS0
           const sL = op ? 0 : pG.length + uS0.length + (bt ? 3 : 0), ct = `#${sp.head} · ${wk}/${ws.length}`
-          const gH = s0.status === PS ? "◐" : "●", sF = `${gH} ${s0.status}${sg ? ` ${sg}` : ""}`, sA = W - (sL ? 10 + sL : 9) - ct.length - sz(pS)
-          const sX = sw(sF) <= sA ? sF : clp(sL ? `${gH} ${s0.status}` : sF, Math.max(1, sA))
-          const sB = sL > 0 && el("box", { flexDirection: "row", ...FL, ...(sw(sX) < sA ? P1 : {}) }, pG && tx(pG, pE ? cE : cW, FX), bt && tx(" · ", cM, FX), uS0 && tx(uS0, cW, FX))
+          const pN0 = pN && W - (sL ? 10 + sL : 9) - ct.length >= sz(pS) + (sL ? 0 : 2) ? pN : 0
+          const gH = s0.status === PS ? "◐" : "●", sF = `${gH} ${s0.status}${sg ? ` ${sg}` : ""}`
+          const sA = W - (sL ? 10 + sL : 9) - ct.length - (pN0 ? sz(pS) : 0)
+          const sX = sA < 1 ? "" : sw(sF) <= sA ? sF : sg && sw(`${gH} ${sg}`) <= sA ? `${gH} ${sg}` : clp(sL ? `${gH} ${s0.status}` : sF, sA)
+          const sB = sL > 0 && el("box", { flexDirection: "row", ...FL, ...(sX && sw(sX) < sA ? P1 : {}) }, pG && tx(pG, pE ? cE : cW, FX), bt && tx(" · ", cM, FX), uS0 && tx(uS0, cW, FX))
           hd = rw(
             { onMouseDown: tF("open") }, tx(op ? "▾" : "▸", t0?.base, FX), tx("Swarm", t0?.base, BD),
-            tx(sX, ac ? cOk : iE(s0.pauseReason) ? cE : cW, sB ? SR : FL), sB, pN, tx(ct, cM, FX),
+            sX && tx(sX, ac ? cOk : iE(s0.pauseReason) ? cE : cW, sB ? SR : FL), sB, pN0, tx(ct, cM, FX),
           )
         }
         if (!op) return el("box", CL, hd)
@@ -224,11 +233,11 @@ export async function setup(ctx: any): Promise<() => Promise<void>> {
           const wp = s === PS && w.pauseReason ? PT[w.pauseReason] ?? "" : ""
           const tS = `${String((w.turns ?? w.turnsUsed ?? 0) + (s === "working" ? 1 : 0)).padStart(2)}t`, tl = mg ? "wt✓" : w.workspace === WT ? "wt " : "  ·"
           const mL = sz(wp) + tS.length + 4, nm = clp((w.name || "?").replace(/^@/, ""), Math.max(4, W - 5 - mL)), mA0 = W - 6 - sw(nm) - mL
-          const rl = el("box", H, wp && tx(wp, pe ? cE : cW), wp && tx(" ", cM), tx(`${tS} `, cM), tx(tl, mg ? cOk : cM))
+          const rl = el("box", H, wp && tx(wp, pe ? cE : cW, FX), wp && tx(" ", cM, FX), tx(`${tS} `, cM, FX), tx(tl, mg ? cOk : cM, FX))
           const r = rw(
             { ...(cr ? P0 : P2), [BG]: cr ? sl : undefined, ...(w.sessionId ? { onMouseUp: nv(w.sessionId) } : {}) },
             cr && tx("▸", cP, FX), tx(GL[s] ?? "×", gc, FX),
-            tx(nm, cr ? cP : dw ? cM : t0?.base, { ...(mA0 >= 5 ? FX : FL), ...(cr ? { attributes: 1 } : {}) }),
+            tx(nm, cr ? cP : dw ? cM : t0?.base, { ...(mA0 >= 5 ? SR : FL), ...(cr ? { attributes: 1 } : {}) }),
             mA0 >= 5 && tx(clp(sh(w.model), mA0), cM, FL), rl,
           )
           return cr ? r : ho(r)
