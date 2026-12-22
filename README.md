@@ -5,9 +5,9 @@
 [![License: MIT](https://img.shields.io/github/license/Biexy/opencode-ultraswarm)](LICENSE)
 [![Dependencies: 0](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
 
-Zero-dependency multi-agent swarm plugin (`v0.6.0`) for OpenCode v2 (`>=2.5.0`) and OpenCode Desktop (`v1.1.1+`).
+A zero-dependency multi-agent swarm plugin (`v0.6.0`) for OpenCode v2 (`>=2.5.0`) and OpenCode Desktop (`v1.1.1+`).
 
-Shared SQLite message board, `32/128` DAG ready-queue, Swarm Director wave spawning, one-command `--recipe` presets, atomic file leases, opt-in git worktrees with NTFS junction linking, self-healing failover & salvage, a responsive `37`-col TUI sidebar, and a native right-pane OpenCode Desktop Swarm Board. No background server, no open ports, no runtime dependencies.
+It lets one coordinator spin up parallel worker agents that collaborate over a shared SQLite board, optionally isolate edits in git worktrees, avoid stepping on each other with file leases, and show up live in both the TUI sidebar and an OpenCode Desktop right-pane Board. No background server, no open ports, and no runtime dependencies.
 
 ![OpenCode Desktop Swarm Board (dark)](assets/desktop-board-dark.png)
 
@@ -21,15 +21,33 @@ Shared SQLite message board, `32/128` DAG ready-queue, Swarm Director wave spawn
 
 ## Install
 
-### Inside OpenCode (1 line, no npm required)
+### Release Tarball (no build required)
 
-Paste into any OpenCode session:
+Download and extract the `v0.6.0` release archive (checksums in `SHA256SUMS.txt` on the GitHub Release page):
 
-```text
-Add "https://github.com/Biexy/opencode-ultraswarm/releases/download/v0.6.0/opencode-ultraswarm-0.6.0.tgz" to the "plugins" array in my opencode.json without removing existing entries.
+**macOS / Linux:**
+
+```bash
+mkdir -p ~/.local/share/opencode-ultraswarm-plugin && curl -fsSL https://github.com/Biexy/opencode-ultraswarm/releases/download/v0.6.0/opencode-ultraswarm-0.6.0.tgz | tar -xz --strip-components=1 -C ~/.local/share/opencode-ultraswarm-plugin
 ```
 
-OpenCode `2.5+` extracts the release tarball with `ignoreScripts: true` and live-loads `exports["./server"]` (`dist/index.js`) and `exports["./tui"]` (`dist/tui.js`) with zero restarts and zero `cli.json` or `tui.json` edits. Verify the archive against `SHA256SUMS.txt` on the GitHub Release page.
+**Windows (PowerShell):**
+
+```powershell
+$d = "$HOME\.local\share\opencode-ultraswarm-plugin"; mkdir -Force $d | Out-Null; curl.exe -fsSL https://github.com/Biexy/opencode-ultraswarm/releases/download/v0.6.0/opencode-ultraswarm-0.6.0.tgz -o "$d\pkg.tgz"; tar -xzf "$d\pkg.tgz" --strip-components=1 -C $d; rm "$d\pkg.tgz"
+```
+
+Then add the extracted folder to `"plugins"` in your `opencode.json` using a `file:///` URL (or ask OpenCode to add it for you):
+
+```json
+{
+  "plugins": [
+    "file:///path/to/opencode-ultraswarm-plugin"
+  ]
+}
+```
+
+Replace `/path/to/...` with your absolute path to `~/.local/share/opencode-ultraswarm-plugin` (use forward slashes on Windows, e.g. `file:///D:/tools/opencode-ultraswarm-plugin`). Remove any older `opencode-swarm` entry, then run `/swarm help` to confirm it loaded.
 
 ### CLI *(once published to npm)*
 
@@ -37,44 +55,38 @@ OpenCode `2.5+` extracts the release tarball with `ignoreScripts: true` and live
 opencode plugin add opencode-ultraswarm
 ```
 
-### Manual `opencode.json`
+> **OpenCode Desktop (`v1.1.1+`):** Click **Enable** when prompted for **UltraSwarm** on first launch or GUI upgrade (or under **Settings → Plugins → UltraSwarm**). This grants local `server-write` access for the Swarm Board controls (no open ports, no external network).
 
-```json
-{
-  "plugins": [
-    "https://github.com/Biexy/opencode-ultraswarm/releases/download/v0.6.0/opencode-ultraswarm-0.6.0.tgz"
-  ]
-}
+> **Note:** OpenCode `v2.6.1` does not load raw `https://...tgz` URLs directly from `"plugins"` or `opencode plugin add`, and `github:Biexy/opencode-ultraswarm` skips building `dist/`. Use the extracted release tarball above or build from source.
+
+## Quick Start (30 seconds)
+
+Run any of these directly in OpenCode chat:
+
+```text
+/swarm refactor the auth middleware and update its tests
+/swarm -r review check my latest changes for bugs and security issues
+/swarm status
+/swarm merge --all
+/swarm stop
 ```
 
-Remove any legacy `opencode-swarm` entry. Run `/swarm help` to confirm the plugin loaded.
+Solo sessions don't load any swarm tools or system prompt tokens until you actually start a swarm with `/swarm <task>`.
 
-> **OpenCode Desktop (`v1.1.1+`):** Click **Enable** on the **Enable plugin "UltraSwarm"?** prompt on first launch or GUI upgrade (or later via **Settings → Plugins → UltraSwarm → Enable**). This grants `server-write` for local `ultraswarm.v1` RPC controls (`0` open ports, `0` external network). `v0.6.0` batches the Desktop/TUI minor (`gui/` bumped `0.5.1` -> `0.6.0`), so existing Desktop users approve once; server/TUI-only patches keep `gui/` byte-identical.
+## What You Get
 
-> Avoid `github:Biexy/opencode-ultraswarm`: because `package.json` defines `scripts.build`, `pacote` skips building `dist/`. Use a pinned release `.tgz` or npm.
-
-### From Source
-
-Requires Bun `1.4+` to bundle (`dist/` is gitignored) and Node `>=22.13` or Bun `1.4+` at runtime:
-
-```bash
-git clone https://github.com/Biexy/opencode-ultraswarm.git
-cd opencode-ultraswarm
-npm run build
-npm test
-```
-
-Point `"plugins"` at the built directory via `file:///path/to/opencode-ultraswarm` (forward slashes on Windows, e.g. `file:///C:/path/to/opencode-ultraswarm`).
-
-## Three Native Surfaces
-
-- **OpenCode Desktop right-pane Swarm Board (`gui/plugin.toml`, `contract = "1.15"`):**
-  - Registers natively via `ctx.AddPanel` (`408px`, beside Review / Terminal / Open file) with auto-open on active swarms, a left-sidebar `[Board]` trigger, session-header and composer status pills, a `session.panel` menu item, and `/swarm-board`.
-  - Uses native `@opencode/ui` theme tokens (`0` custom hex): 2-line telemetry header (`wk/tot w`, `roleLabel` on worker tabs, `Pause`/`Resume`, `Land N`, `Refresh` updating both snapshot and board), incident & barrier strip (`splitSize: 360`, `+Extend`, `Switch All…` on quota pauses), collapsible zero-narrator `Plan` strip, kind/worker/search filter bar, virtualized `500`-post board feed with humanized `barrier_broken` events and inline `[Expand]` spool RPC, and a `38%` bottom pane with `Roster` (`roleLabel` on Line 2, `Switch All…`, `Diff` via `ui.code` with specialty/model header, `Land`, `Model…` on all live workers, `Respawn`, `ses*`-gated jump `↗`, `>8` settled fold) and `Leases` tabs. Honest `0t` turns, `"outline-hexagonal-warning"` paused pill icon, and `"Server is read-only; controls disabled."` on `!Srv.CanWrite()`.
-  - Per-window `clientId` with `4m` keepalive and `App.HostWindowCount() <= 1` `bye` guard so closing one Desktop window never drops others.
-- **Responsive `37`-col TUI sidebar (`dist/tui.js`, `~11.9 KB` / `<= 12 KB` cap):**
-  - Borderless `sidebar.content` slot (`0` height when idle, `0` SQLite handles; `24–48` cols, default `37`, reactive `onSizeChange` width) with WCAG AA dark and light contrast (`#1D5FD6` light accent, `>=5.1:1`), `4s` status toasts, `4`-cell hairline budget gauge, `plan` progress (`2/3✓`), queued count (`q`), `roleLabel` on `queued` rows (`mA0 >= 5`) and wide `W >= 44`, honest `0t` turn display (no working-state `+1`), `ses*`-only click and hover guard (no `queued:` HTTP `400` clicks), semantic pause tags (`bill`/`halt` red, `rl`/`net`/`rst`/`bud`/`turn`/`int`/`stl` amber), `3ch` right rail (`wt ` / `wt✓` / `  ·`), narrow `W=26` polish (`◐ int` / trimmed `·` budget clip), `>6` settled-worker fold, post-stop unmerged retention, and `128`-entry LRU pinning.
-- **Zero-LLM CLI:** Every inspection and operator command runs imperatively with `0` LLM turns when a TUI or Desktop client is attached (compact `<=120`-char synthetic fallback when headless).
+- **Three native views:**
+  - **OpenCode Desktop Board (`gui/`):** Right-pane Swarm Board with auto-sizing, proportional roster/feed split, live diff viewer, virtualized message feed, and clear **Needs approval** alerts when a worker is waiting on a permission prompt.
+  - **TUI Sidebar (`dist/tui.js`):** Compact `37`-col sidebar showing active/queued/paused workers, budget bar, plan progress, approval badges (`!1p`), and click-to-jump tabs.
+  - **Zero-LLM CLI (`/swarm`):** Inspect status, board, diffs, checkpoints, merge branches, switch models, pause, resume, or run `/swarm doctor` with zero extra LLM turns.
+- **Built-in `--recipe` (`-r`) workflows:**
+  - `feature`: `arch` → `impl` (worktree) → `verify`
+  - `review`: `correctness` + `security` → `synth`
+  - `redteam`: `recon` → `exploit` → `harden`
+  - `bugfix`: `repro` → `fix` (worktree) → `check`
+  - Custom repo recipes can be dropped in `.opencode/swarms/<name>.json`.
+- **Safe parallel edits:** Atomic file leases keep writers from colliding; git worktree workers are checked and merged cleanly (with dirty-worktree salvage and pre-merge checkpoints so nothing gets lost).
+- **Resilient failover & approval handling:** Automatic model fallback on quota/rate-limit errors, offline recovery probe, 3-stage stall watchdog, and automatic watchdog pause whenever a worker is waiting on user approval or input.
 
 ```text
 ▾ Swarm ● active     2/3✓ #42 · 2/9
@@ -88,76 +100,30 @@ Point `"plugins"` at the built directory via `file:///path/to/opencode-ultraswar
   ▸ +5 settled (3 wt✓ · 2 end)
 ```
 
-## `32/128` DAG Ready-Queue & Recipes
-
-- **Scale ceilings (`SCHEMA_VERSION = 6`):** `max_concurrent` defaults to `8` (`1..32` active sessions), `max_total` defaults to `64` (`1..128` workers), `tasks[]` / `n` / `wait_for[]` up to `64`, `leases[]` up to `128`.
-- **Topological `depends_on` & `queued` state:** Workers with unmet `depends_on` prerequisites or beyond `max_concurrent` persist in `state = "queued"` with zero upfront host sessions or worktrees. `pumpScheduler` drains in priority order `coordinator > dirty waiting > queued FIFO` with a `200ms` launch stagger and full `max_concurrent` honoring up to `32` concurrent workers.
-- **Zero-narrator `plan`:** Declare threads via `swarm({ action: "plan", goal?, threads })`; status (`○` pending, `●` active, `!` blocked, `◐` unmerged, `✓` done) derives automatically on both TUI and Desktop at `0` narrator tokens.
-- **One-command `--recipe` (`-r`) presets:**
-
-| Preset | Topology (`depends_on` DAG) |
-|---|---|
-| `feature` | `arch` (read-only) -> `impl` (worktree, `.`) -> `verify` (read-only) |
-| `review` | `correctness` (read-only) + `security` (read-only) -> `synth` (read-only) |
-| `redteam` | `recon` (read-only) -> `exploit` (read-only) -> `harden` (read-only) |
-| `bugfix` | `repro` (read-only) -> `fix` (worktree, `.`) -> `check` (read-only) |
-
-Custom repo recipes load from `.opencode/swarms/<name>.json` (`<= 16 KB`, `1..32` workers, `name`/`description`/`title?`/`workers[]` with `name`, `brief`, `workspace?`, `leases?`, `dependsOn?`, `readOnly?`, `role?`, `roleLabel?`, `tier?`, `model?`). Self-referential or unknown dependencies fail fast before spawning; non-git directories auto-fall back `feature`/`bugfix` worktree steps to `workspace: "inherit"`.
-
-## Self-Healing Failover, Checkpoints & Worktrees
-
-- **Failover & offline recovery:** `session.retry` hops across `fallback_models` on `402`/billing, `429`/`502`–`504`/`520`–`524`, and quota errors with circuit-breaker TTLs. Transport/DNS/EOF drops pause as `network_offline` without poisoning breakers; a `$0` unref'd `HEAD` probe (`5s -> 15s -> 30s`) shifts swarm, lease, and barrier clocks across downtime or sleep and auto-resumes when reachable. A 3-stage self-healing watchdog escalates stuck workers (`resume: false` steer -> silent socket reset preserving barriers -> `360s` `paused:stalled` + salvage), resetting `nudge_count` only on real progress (`step.ended`, `execute.after`, revival) with a `5s` zombie guard.
-- **Dirty-worktree salvage:** Before discarding a dirty worktree (`kill --force`, `session.deleted`, stall pause, orphan sweep), `salvageWorktree` commits tracked and untracked changes via a temporary `GIT_INDEX_FILE` onto `refs/ultraswarm/ckpt/<swarmId>/wip-<worker>-salvage` without mutating the worker index. Replace dead workers cleanly with `/swarm respawn <name>` or `base_ref`/`adopt`.
-- **Hardened merge gate & NTFS junctions:** `mergeWorktree` requires a clean base (even in `check`), runs `merge-tree --write-tree` plus 2-dot `diff-tree -r --raw -z` (blocking unleased paths, symlinks `120000`, submodules `160000`, and `.git*`), and lands via `commit-tree` + `merge --ff-only` (never `reset --hard`). Opt-in `worktree_link_paths` links up to `16` git-ignored directories (e.g. `node_modules`, `.venv`) via NTFS junctions on Windows or symlinks on POSIX and unlinks them safely before removal.
-- **SQLite `v6` & checkpoints:** Zero-write reopen on idle `v6` DBs, fail-closed `wal_checkpoint(TRUNCATE)` retry before `0600` `.bak.v5` migration backup, persisted `post_compact`/`role_label`/`queue_json` (`queue_json` excluded from public selects via `WORKER_SELECT_COLS`), `PRAGMA quick_check(1)` corruption quarantine, and kernel Named-Pipe/UDS locks (`0ms` crash release). Checkpoints pin base `HEAD` at `refs/ultraswarm/ckpt/<swarmId>/<id>` (capped at `16`/swarm with `protectId`), save fail-closed `pre_merge` and `pre_restore` snapshots, and guard restore against dirty trees, active workers, lease conflicts, and untracked collisions.
-
 ## CLI Commands (`/swarm`)
 
 | Command | Action |
 |---|---|
-| `/swarm [-r\|--recipe <name>] [--] <task>` | Start a swarm (optional built-in or `.opencode/swarms/<name>.json` recipe; `--` escapes subcommand words) |
-| `/swarm status` | Roster (incl. `roleLabel`), worker states, leases, open barriers, head seq, and budget |
-| `/swarm board [N] [--worker <w>] [--since <seq>]` | Print humanized board posts (`N` `1..100`, default `20`; `-w` alias for `--worker`) |
-| `/swarm diff <worker> [--salvage]` | Print git diff for a worker branch or its salvage ref (`64 KB` cap) |
-| `/swarm merge <name\|--all> [--ff\|--squash\|--check]` | Inspect (`--check`) or land one or all unmerged worktrees in fail-closed topo-order (`--squash` default) |
-| `/swarm respawn <name> [--model <model>]` | Spawn `<name>-N` adopting a dead worker's branch, salvage ref, and leases |
-| `/swarm kill <name\|all> [--force]` | Kill worker(s), release leases, and remove worktrees (`--force` salvages dirty trees) |
-| `/swarm pause [name]` | Pause the swarm or a single worker |
-| `/swarm resume [name] [--extend]` | Resume paused/stopped workers (`--extend` lifts budget/turn caps and clears breakers) |
-| `/swarm steer <name> <msg>` | Post an operator `@<name>` message (respects manual pauses) |
-| `/swarm model [name\|all\|@prefix] <model> [--force]` | Switch coordinator, worker, `@prefix` pool, or `all` live workers (tier or `provider/id[:variant]`); defers `working` workers safely to turn end unless `--force`, and auto-revives quota-paused workers/swarms |
-| `/swarm models` | List available host models, configured tiers, and tripped failover breaker TTLs |
-| `/swarm checkpoint [save [label] \| list \| restore <id> [--force]]` | Save, list (default), or restore a checkpoint (alias `ckpt`) |
-| `/swarm doctor [--prune]` | Zero-PII health report (SQLite, locks, worktrees, breakers, counters); `--prune` cleans orphans |
-| `/swarm report [--json]` | Write a `0600` zero-PII diagnostic report file and print text or JSON |
-| `/swarm stop [--force]` | Stop swarm, clean merged worktrees, and list kept unmerged ones (`--force` drops all) |
+| `/swarm [-r\|--recipe <name>] [--] <task>` | Start a swarm (optional built-in or `.opencode/swarms/<name>.json` recipe) |
+| `/swarm status` | Roster, worker states, approvals needed, leases, barriers, and budget |
+| `/swarm board [N] [--worker <w>] [--since <seq>]` | Print recent board posts (`N` `1..100`, default `20`; `-w` alias) |
+| `/swarm diff <worker> [--salvage]` | Print git diff for a worker branch or salvage ref (`64 KB` cap) |
+| `/swarm merge <name\|--all> [--ff\|--squash\|--check]` | Dry-run (`--check`) or merge one or all unmerged worktrees (`--squash` default) |
+| `/swarm respawn <name> [--model <model>]` | Replace a dead worker adopting its branch, salvage ref, and leases |
+| `/swarm kill <name\|all> [--force]` | Kill worker(s) and remove worktrees (`--force` salvages dirty trees) |
+| `/swarm pause [name]` / `/swarm resume [name] [--extend]` | Pause or resume the swarm or a single worker |
+| `/swarm steer <name> <msg>` | Send a direct operator message to a worker |
+| `/swarm model [name\|all\|@prefix] <model> [--force]` | Switch coordinator, worker, `@prefix` pool, or all live workers |
+| `/swarm models` | List available models, configured tiers, and active breaker TTLs |
+| `/swarm checkpoint [save [label] \| list \| restore <id> [--force]]` | Save, list, or restore a checkpoint (alias `ckpt`) |
+| `/swarm doctor [--prune]` | Zero-PII health check; `--prune` cleans orphan worktrees/locks |
+| `/swarm report [--json]` | Write a `0600` zero-PII diagnostic report file |
+| `/swarm stop [--force]` | Stop swarm and clean merged worktrees (`--force` drops all) |
 | `/swarm help` | Print command summary |
-
-## Tools (`4`, `codemode: false`)
-
-Solo sessions hide all 4 tools and add `0` system tokens until `/swarm <task>` activates. Active coordinators and workers load static KV-cache-safe plain-English charters from `docs/PLAYBOOK.md` (`## director-charter` / `## worker-charter`, inline fallback if missing, `0 B` bundle cost), with a KV-neutral Turn-0 repo snapshot + `## turn0` scoping note below the verbatim activation hint in the Turn-1 user prompt. Ephemeral deltas (`metadata.ultraswarmEphemeral`, stripped on compaction) show `|parked` when parked, place `Post-compaction:` ahead of `Roster:`, and return `""` with `0` SQL reads during parked turns.
-
-- **`swarm`** *(coordinator-only)*: `title`, `status`, `add` (`workers[]` atomic DAG wave spawn or single `name`+`brief`, `roleLabel`, `tasks[]`/`n`, `shard_leases` incl. `read_only`, `depends_on`, `leases`/`read_leases`, auto `workspace` default — `inherit` for readers/lease-less/non-git, `worktree` for git writers, `<30c` writer stub floor, `base_ref`/`adopt`, `model`/`tier`/`variant`/`agent`, `dry_run`), `kill` (`name`/`all: true`), `model`, `models`, `merge` (`name`/`all: true`, default `"squash"`, fail-closed 2-pass topo-order), `plan`, `guide` (`topic?`), `stop`.
-- **`board_post`**: post `text` (`<= 4 KB` inline, larger atomically spooled with SHA-256 up to `64 KB`; secret-redacted pre-SQLite), `kind: "post" | "done" | "blocker"`, `reply_to`.
-- **`board_read`**: read posts (`since`, `seqs`, `limit`, `kind`, `from`, `summary`, `full`, `status`), `16 KB` cap per call (returns immediate `parked: true` nudge if already parked in-turn).
-- **`swarm_wait`**: non-blocking park (`since`, `mentions_only`, `wait_for: "all" | string[]` up to `64`); returns `{ parked: true, waiting_on? }` at `0` tokens when waiting, with 3-strike spin-breaker parity for both coordinators and workers.
-
-For Wave-0/1/2 orchestration, barrier discipline, approval boards, recovery, and custom recipe authoring, see [docs/PLAYBOOK.md](docs/PLAYBOOK.md) (packed in the release tarball for lazy `swarm({ action: "guide", topic? })` reads at `0 B` bundle cost).
-
-## Key Properties
-
-- **Zero runtime or dev dependencies:** Uses `bun:sqlite` (fallback `node:sqlite` on Node `>=22.13`), `node:net`, `node:fs`, `node:crypto`, and `node:child_process`.
-- **Lean native bundle (`8`-file tarball):** `dist/index.js` (`~242 KB` / `<= 256 KB` cap, acyclic `8`-module `src/runtime/*`, `node:*` imports deduped `30 -> 8`, `--minify-identifiers` off), `dist/tui.js` (`~11.9 KB` / `<= 12 KB` cap), built on CI (exact bytes vary slightly by platform), and `gui/` (`exports["./gui-experimental"]`, `gui/plugin.toml` + `gui/init.js`).
-- **Standalone & companion-safe:** Registers `0` named agents, `0` skills, and `0` file-edit tools; uses linked-sibling worker sessions and exposes `Symbol.for("opencode.ultraswarm.registry")` plus `Symbol.for("opencode.swarm.policy")` hooks (`isHalted`, `redact`, `canSpawn`, `onSpawn`).
-
-## Co-resident Plugins
-
-- **`oh-my-opencode-slim`:** `onRetry` applies deny-wins on `network_offline` and `transient_rate_limit` (while `hard_billing` still hops to healthy fallbacks when OpenCode defaults `retry: false`), shares a single attempt budget (`Math.max(rc + 1, ev.attempt)` with `RETRY_CONFLICT` diagnostics when `delay > 5s`), and isolates HTTP `200` stream `ECONNRESET` drops to the affected worker without pausing the swarm.
-- **Policy/leash plugins (`Symbol.for("opencode.swarm.policy")`):** Locks `metadata.ultraswarm.role` strictly to `"worker" | "coordinator"` (`roleLabel` never overwrites it), exposes `isCoordinatorParked()` via `Symbol.for("opencode.ultraswarm.registry")`, skips standalone ephemeral messages in `upsertEphemeralDelta()`, and keeps `onRetry`/redaction hooks cleanly composed.
 
 ## Configuration
 
-Optional `ultraswarm.json` in the first user config dir (`OPENCODE_CONFIG_DIR`, `$XDG_CONFIG_HOME/opencode`, or `~/.config/opencode`), overlaid by `<repo>/.opencode/ultraswarm.json` (`12` keys; `data_dir` is global-only and repo budgets clamp via `Math.min`):
+Optional `ultraswarm.json` in your OpenCode config dir (`OPENCODE_CONFIG_DIR`, `$XDG_CONFIG_HOME/opencode`, or `~/.config/opencode`), optionally overlaid by `<repo>/.opencode/ultraswarm.json`:
 
 ```json
 {
@@ -175,3 +141,51 @@ Optional `ultraswarm.json` in the first user config dir (`OPENCODE_CONFIG_DIR`, 
   "redact_patterns": []
 }
 ```
+
+`data_dir` is global-only; repo budgets clamp via `Math.min`.
+
+## Tools (`4`, `codemode: false`)
+
+- **`swarm`** *(coordinator-only)*: `title`, `status`, `add` (single or `workers[]` DAG wave, `roleLabel`, `depends_on`, `leases`, `read_only`, `dry_run`, `adopt`), `kill`, `model`, `models`, `merge`, `plan`, `guide`, `stop`.
+- **`board_post`**: post `text` (`<= 4 KB` inline, spooled up to `64 KB`, secret-redacted), `kind: "post" | "done" | "blocker"`, `reply_to`.
+- **`board_read`**: read posts (`since`, `seqs`, `limit`, `kind`, `from`, `summary`, `full`, `status`), `16 KB` cap per call.
+- **`swarm_wait`**: non-blocking park (`since`, `mentions_only`, `wait_for: "all" | string[]`); returns `{ parked: true }` at `0` tokens while waiting.
+
+For detailed orchestration patterns and custom recipes, see [docs/PLAYBOOK.md](docs/PLAYBOOK.md).
+
+<details><summary>Under the hood &amp; technical details</summary>
+
+### Bundle & Runtime
+- **Zero runtime or dev dependencies:** Uses `bun:sqlite` (fallback `node:sqlite` on Node `>=22.13`), `node:net`, `node:fs`, `node:crypto`, and `node:child_process`.
+- **Lean `8`-file tarball:** `dist/index.js` (`<= 256 KB` cap, acyclic `8`-module `src/runtime/*`), `dist/tui.js` (`<= 12 KB` cap), `gui/` (`exports["./gui-experimental"]`, `contract = "1.15"`), `docs/PLAYBOOK.md`, `README.md`, `package.json`, `LICENSE`.
+- **Standalone & companion-safe:** Registers `0` named agents, `0` skills, and `0` file-edit tools. Exposes `Symbol.for("opencode.ultraswarm.registry")` and `Symbol.for("opencode.swarm.policy")` (`isHalted`, `redact`, `canSpawn`, `onSpawn`) so co-resident plugins stay isolated and composable.
+
+### Desktop, TUI & Scale Details
+- **Desktop Board (`gui/init.js`):** Native `@opencode/ui` tokens (`0` custom hex), one-shot compact cold-open right panel sizing (`340–420px`), height-proportional `splitSize` with `grow: 1, minH: 0`, `rowKey`/`rowVersions`/signature-gated `ui.virtualList` with `atBottom` auto-scroll + `↓ N new` jump button, sanitized worker-slug keys, wrapped `ui.code` diff drawer (`32` lines + `[Full diff]`/`[Compact]` toggle to `120`), and per-window `clientId` with `4m` keepalive.
+- **TUI Sidebar (`src/tui.ts`):** `24–48` cols (default `37`), reactive `onSizeChange`, WCAG AA dark/light contrast, `!1p` approval header badge, `pendingPrompt` pinned first (`rk = -1`, `◐`/`perm`/`ask`), live-row fold above `10` active/queued workers, `>6` settled-worker fold, `ses*`-only click/hover guard, and `128`-entry LRU pinning.
+- **DAG Ready-Queue (`SCHEMA_VERSION = 6`):** `max_concurrent` `1..32`, `max_total` `1..128`, `tasks[]`/`n`/`wait_for[]` up to `64`, `leases[]` up to `128`. `pumpScheduler` drains `coordinator > dirty waiting > queued FIFO` with a `200ms` launch stagger.
+
+### Failover, Worktrees, Storage & Coexistence
+- **Failover & Watchdog:** `session.retry` hops across `fallback_models` on `402`/billing, `429`/`502`–`504`/`520`–`524`, and quota errors with breaker TTLs. Transport drops pause as `network_offline` with an unref'd `HEAD` probe (`5s → 15s → 30s`) that shifts clocks across downtime. The 3-stage watchdog escalates stuck workers (`steer → socket reset → paused:stalled + salvage`) and pauses automatically while `permission.asked` or `form.created` prompts are open.
+- **Worktrees & Merge Gate:** Clean-base preflight, `merge-tree --write-tree` + 2-dot `diff-tree -r --raw -z` (blocks unleased paths, symlinks `120000`, submodules `160000`, and `.git*`), `commit-tree` + `merge --ff-only`, optional `worktree_link_paths` NTFS junctions/symlinks (up to `16` git-ignored dirs), and `GIT_INDEX_FILE` dirty-worktree salvage onto `refs/ultraswarm/ckpt/<swarmId>/wip-<worker>-salvage`.
+- **SQLite `v6` & Locks:** Zero-write reopen on idle `v6` DBs, fail-closed `wal_checkpoint(TRUNCATE)` retry before `0600` `.bak.v5` backup, `WORKER_SELECT_COLS` excluding `queue_json`, `PRAGMA quick_check(1)` quarantine, kernel Named-Pipe/UDS locks, and base `HEAD` checkpoints (`16`/swarm with `protectId`).
+- **Co-resident Plugins:** `onRetry` applies deny-wins on `network_offline`/`transient_rate_limit` while still allowing `hard_billing` failover hops, isolates HTTP `200` SSE `ECONNRESET` drops to the affected worker, locks `metadata.ultraswarm.role` strictly to `"worker" | "coordinator"`, and skips standalone ephemeral messages in `upsertEphemeralDelta()`.
+
+</details>
+
+## Build From Source & Contributing
+
+Requires Bun `1.4+` to bundle (`dist/` is gitignored) and Node `>=22.13` or Bun `1.4+` at runtime:
+
+```bash
+git clone https://github.com/Biexy/opencode-ultraswarm.git
+cd opencode-ultraswarm
+npm run build
+npm test
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) if you want to test changes locally or open a PR — feedback, bug reports, recipes, and UI/UX improvements are very welcome.
+
+## License
+
+[MIT](LICENSE)
