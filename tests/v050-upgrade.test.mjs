@@ -57,8 +57,8 @@ const V4_SQL = [
   'PRAGMA user_version = 4;',
 ].join('\n');
 
-test('v0.5.0 SQLite v5 .bak.v4 migration, 0-write reopen, idx_workers_sched EQP & shadowed indexes dropped', () => {
-  assert.equal(SCHEMA_VERSION, 5);
+test('v0.5.0 SQLite v6 .bak.v4 migration, 0-write reopen, idx_workers_sched EQP & shadowed indexes dropped', () => {
+  assert.equal(SCHEMA_VERSION, 6);
   const dir = makeTempDir('us-v050-db-');
   const dbPath = path.join(dir, DB_FILENAME);
   const ts = Date.now();
@@ -72,8 +72,8 @@ test('v0.5.0 SQLite v5 .bak.v4 migration, 0-write reopen, idx_workers_sched EQP 
 
     const st = openStore(dbPath, { dataDir: dir });
     try {
-      assert.equal(st.get('PRAGMA user_version').user_version, 5);
-      assert.ok(fs.existsSync(`${dbPath}.bak.v4`), 'v4->v5 must write .bak.v4 backup');
+      assert.equal(st.get('PRAGMA user_version').user_version, 6);
+      assert.ok(fs.existsSync(`${dbPath}.bak.v4`), 'v4->v6 must write .bak.v4 backup');
       const bak = openRawSqlite(`${dbPath}.bak.v4`);
       try {
         const sVer = bak.prepare('PRAGMA user_version');
@@ -402,7 +402,7 @@ test('v0.5.0 Tier 1B fleet model switching, recipes & security hardening, /swarm
     assert.equal(repFiles.length, 1);
     const repTxt = fs.readFileSync(path.join(repDir, repFiles[0]), 'utf8');
     assert.equal(repTxt.includes('CANARY'), false);
-    assert.equal(JSON.parse(repTxt).v, '0.5.3');
+    assert.equal(JSON.parse(repTxt).v, '0.6.0');
 
     // Create ahead-committed worktree in repoA, then test doctor --prune from repoB (cross-repo protection!)
     const wtAhead = await createWorktree({ cwd: repoA.dir, dataDir, swarmId: 'sw-cross', workerName: 'wa' });

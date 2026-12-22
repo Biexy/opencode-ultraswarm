@@ -4,11 +4,30 @@ All notable changes to `opencode-ultraswarm` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-20
+
+### Added
+
+- **Acyclic `8`-module `src/runtime/*` architecture:** decomposed `src/runtime.ts` into a thin facade plus `src/runtime/{types,db,failover,context,spawner,scheduler,merge,watchdog}.ts` (`0` circular imports, `8/8` independent Node/Bun ESM imports). Updated recursive `walkTsFiles` in `scripts/build.mjs` and bumped caps to `dist/index.js <= 256 KB` (`262,144 B`) and `coreNonWs <= 393,216 B` (keeping `dist/tui.js <= 12 KB` and `--minify-identifiers` off).
+- **SQLite `SCHEMA_VERSION = 6` (`src/store.ts`, `src/runtime/db.ts`):** added `swarms.post_compact`, `workers.role_label`, and `workers.queue_json` (`queue_json` redacted, no `permissions`, `<= 64 KB`, prototype-key/path-jail validated, and excluded from public reads via `WORKER_SELECT_COLS`). Pre-migration `v5 -> v6` runs `PRAGMA wal_checkpoint(TRUNCATE)` with a `100ms` retry and fails closed (`DB_MIGRATE_ERR`) if busy before writing `0600` `.bak.v5`; idle `v6` reopens remain `0`-write.
+- **Batched OpenCode Desktop & TUI `0.6.0` minor (`gui/plugin.toml`, `gui/init.js`, `src/tui.ts`):** surfaced sanitized `roleLabel` on Desktop Roster Line 2, worker-tab `teleBar`, and `[Diff]` headers (plus TUI `queued` rows `mA0 >= 5` and wide `W >= 44`); updated `Refresh` to reload both `snapshot` and `board`; labeled `teleBar` `wk/tot w`; switched paused pill icons to `"outline-hexagonal-warning"`; dropped `+1t` on `working` workers for honest `0t`; gated Desktop/TUI nav (and TUI hover) on `ses*` IDs; raised incident `splitSize` `320 -> 360`; and rendered `"Server is read-only; controls disabled."` on `!Srv.CanWrite()`.
+
+### Fixed
+
+- **Harness, restart & watchdog reliability (`src/runtime/*`, `src/charter.ts`, `src/tools.ts`, `src/index.ts`):**
+  - Co-resident `onRetry` deny-wins ordering, shared attempt budget (`Math.max(rc + 1, ev.attempt)`, `RETRY_CONFLICT` on `delay > 5s`), and HTTP `200` stream `ECONNRESET` single-worker isolation.
+  - `isParkedTurn(sid)` wired into `swarm({ action: "status" })` and `board_read({ status: true })` (appends `{ parked: true, hint }` at `0` schema bytes).
+  - Transactional `rollbackWorker()` in `workers[]` Pass-2 rollback (cleanup-verified `BEGIN IMMEDIATE` `DELETE`, zero salvage/`"killed"` posts, enabling same-slug retries on try 1).
+  - `packDelta(..., 600)` UTF-8-safe ordering (`Header -> Post-compaction -> Recovered -> Barriers -> Unmerged -> Roster`) with persistent `post_compact` surviving restarts and consumed only when included.
+  - Single-row `queue_json` rehydration on `qp` miss (`switchModel` syncs `queue_json`, `stopSwarm` clears it; corrupt specs fail closed to `paused:restarted`).
+  - Peek-then-delete `streamReset` after `sendSessionText` succeeds, `stage2ResetAt`/`stage2Gen` `<45s` `INTERRUPT_TIMEOUT` fallback absorbing delayed `I1`s, `5s` zombie guard scoped to `ultraswarmInternal`/`pendingAutoResume < 30s`, and negative `PLAYBOOK.md` cache with `resetPlaybookCache()`.
+- **Redactor accuracy & safety (`src/security.ts`):** fixed `[REDACTED]]` double-bracket bug via exact `SL` boundary matching (handling `[REDACTED]sk_live_...` and `[REDACTED_FAKE]` as single `[REDACTED]`), and exempted colon-only, unquoted, case-sensitive TS primitive/union/generic type annotations in diff redaction while still redacting quoted, assigned, and secret-prefixed tokens (`< 25 ms` on `60 KB` diff).
+
 ## [0.5.3] - 2026-12-20
 
 ### Changed
 
-- **Shared `node:*` builtins & helper dedup (`src/security.ts` + callers):** consolidated shared `node:*` imports (`30 -> 8`) and exported `GIT_RO_ENV`, `realpathNative`, `renameRetry` (`Atomics.wait`), and `sliceUtf8` across `board`, `worktree`, `config`, `store`, `charter`, `registry`, `runtime`, and `index`, bringing `dist/index.js` to `~191.6 KB` (`192 KB` cap, `374 B` headroom; `gui/` byte-identical at `0.5.1`).
+- **Shared `node:*` builtins & helper dedup (`src/security.ts` + callers):** consolidated shared `node:*` imports (`30 -> 8`) and exported `GIT_RO_ENV`, `realpathNative`, `renameRetry` (`Atomics.wait`), and `sliceUtf8` across `board`, `worktree`, `config`, `store`, `charter`, `registry`, `runtime`, and `index`, bringing `dist/index.js` to `~191.6 KB` (`192 KB` cap, `299 B` headroom; `gui/` byte-identical at `0.5.1`).
 - **Honest `0t` TUI turn display (`src/tui.ts`):** removed the `+1` offset on `working` workers so `0`-step/stuck workers accurately show `0t` (`dist/tui.js` `~11.8 KB` / `12 KB` cap).
 
 ### Fixed
@@ -83,6 +102,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Zero-dependency OpenCode v2 multi-agent swarm plugin with shared SQLite message board, non-blocking `@mention` wakeups, atomic file-ownership leases, opt-in git worktree isolation, hardened merge gate, `37`-col TUI sidebar, and `/swarm` operator commands.
 
+[0.6.0]: https://github.com/Biexy/opencode-ultraswarm/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/Biexy/opencode-ultraswarm/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/Biexy/opencode-ultraswarm/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/Biexy/opencode-ultraswarm/compare/v0.5.0...v0.5.1

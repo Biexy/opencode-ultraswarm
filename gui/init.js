@@ -5,6 +5,25 @@ const C = Object.freeze({ ok: "status-success", w: "status-warning", e: "status-
 const PT = Object.freeze({ billing_exhausted: "bill", rate_limited: "rl", network_offline: "net", restarted: "rst", budget: "bud", max_turns: "turn", interrupted: "int", halted: "halt", stalled: "stl", coordinator_failed: "err" });
 const PR_H = Object.freeze({ billing_exhausted: "quota exhausted", rate_limited: "rate limited", network_offline: "network offline", restarted: "restarted", budget: "budget limit", max_turns: "max turns", interrupted: "interrupted", halted: "halted", stalled: "stalled", coordinator_failed: "coordinator error", manual: "paused manually" });
 const isErr = (r) => r === "billing_exhausted" || r === "halted" || r === "coordinator_failed";
+const isSes = (id) => String(id || "").startsWith("ses");
+const cleanLine = (v, n) => { const s = String(v || "").replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "\u2026" : s; };
+const cleanRole = (v) => cleanLine(v, 28);
+const slugKey = (v) => String(v || "x").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 32) || "x";
+const fmtAge = (ts) => { if (!ts) return ""; const s = Math.max(0, Math.floor((Date.now() - ts) / 1000)); return s >= 3600 ? Math.floor(s / 3600) + "h" + Math.floor((s % 3600) / 60) + "m" : s >= 60 ? Math.floor(s / 60) + "m" + (s % 60) + "s" : s + "s"; };
+const getPerm = (w, sesSvc) => {
+  if (w && w.pendingPrompt && typeof w.pendingPrompt === "object") {
+    const k = w.pendingPrompt.kind === "ask" ? "ask" : "perm";
+    return { kind: k, action: cleanLine(w.pendingPrompt.action || k, 20), summary: cleanLine(w.pendingPrompt.summary || "", 64), since: w.pendingPrompt.since || 0 };
+  }
+  if (sesSvc && isSes(w && w.sessionId) && typeof sesSvc.Get === "function") {
+    const st = safe(() => { const r = sesSvc.Get(w.sessionId); return r && r.status; });
+    if (st === "waiting-permission" || st === "waiting-question") {
+      const k = st === "waiting-question" ? "ask" : "perm";
+      return { kind: k, action: k, summary: "Waiting in worker tab", since: 0 };
+    }
+  }
+  return null;
+};
 const GL = Object.freeze({ working: "\u25cf", paused: "\u25d0", waiting: "\u25cb", queued: "\u25cc" });
 const TH_GL = Object.freeze({ pending: "\u25cb", active: "\u25cf", blocked: "!", unmerged: "\u25d0", done: "\u2713" });
 const TV = Object.freeze({ info: "default", success: "success", warning: "default", error: "error" });
@@ -31,10 +50,10 @@ const tx = (s, c, x) => ui.text(String(s), x ? { ...T, color: c, ...x } : { ...T
 const tok = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n > 0 ? n : 0));
 const sm = (m) => String(m || "default").replace(/^.*\//, "").replace(/[-:](?:free|latest|preview)$/i, "").replace("deepseek-", "ds-").replace("claude-", "cl-").replace("gemini-", "gm-");
 const isSet = (w) => w.state === "stopped" || w.state === "killed" || (w.state === "waiting" && w.workspace === "worktree" && Boolean(w.mergedAt));
-const rk = (w) => (w.state === "working" ? 0 : w.state === "paused" ? (w.pauseReason === "billing_exhausted" || w.pauseReason === "rate_limited" ? 1 : 2)
+const rk = (w, sesSvc) => (getPerm(w, sesSvc) ? -1 : w.state === "working" ? 0 : w.state === "paused" ? (w.pauseReason === "billing_exhausted" || w.pauseReason === "rate_limited" ? 1 : 2)
   : w.state === "waiting" ? (w.workspace === "worktree" ? (w.mergedAt ? 6 : 3) : 4)
   : w.state === "queued" ? 5 : w.state === "stopped" ? 7 : w.state === "killed" ? 8 : 9);
-const sortW = (ws) => (Array.isArray(ws) ? ws.filter((w) => w && typeof w === "object").map((w, i) => [rk(w), i, w]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]) : []);
+const sortW = (ws, sesSvc) => (Array.isArray(ws) ? ws.filter((w) => w && typeof w === "object").map((w, i) => [rk(w, sesSvc), i, w]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]) : []);
 const evData = (ev, k) => { const p = ev && ev.data; return p && typeof p === "object" ? (p[k] == null && p.data && typeof p.data === "object" ? p.data : p) : null; };
 const rpcOut = (r) => { const j = r && r.ok && r.json; return has(j, "output") ? [j.output] : has(j && j.data, "output") ? [j.data.output] : null; };
 const fmtClock = (ts) => { if (!ts) return ""; const d = new Date(ts); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0") + ":" + String(d.getSeconds()).padStart(2, "0"); };
@@ -106,7 +125,7 @@ const humanizeBody = (raw, expanded) => {
   }
   const clean = cleanCopy(s);
   const lines = clean.split("\n"), rest = lines.slice(1).join(" ").trim();
-  const hasMore = lines[0].length > 180 || rest.length > 180;
+  const hasMore = lines.length > 3 || lines[0].length > 180 || rest.length > 180;
   if (expanded) return { head: clean, sub: "", tone: C.b, hasMore };
   const head = lines[0].length > 180 ? lines[0].slice(0, 179) + "\u2026" : lines[0];
   return { head, sub: rest.length > 180 ? rest.slice(0, 179) + "\u2026" : rest, tone: C.b, hasMore };
@@ -114,12 +133,12 @@ const humanizeBody = (raw, expanded) => {
 const mkFrame = (props, kids) => (typeof ui.frame === "function" ? ui.frame(props, kids) : ui.col(props, kids));
 const mkBtn = (label, onPress, opts) => {
   const o = opts || {};
-  if (typeof ui.button === "function") return ui.button({ text: label, label, size: "small", variant: o.variant || "ghost", icon: o.icon, onPress, key: o.key });
+  if (typeof ui.button === "function") return ui.button({ text: label, label, size: "small", variant: o.variant || "ghost", icon: o.icon, shrink: false, onPress, key: o.key });
   return ui.row({ ...CLK, key: o.key, px: 4, py: 2, radius: 4, align: "center", shrink: false, onPress }, [tx(label, o.color || C.b, { size: 10 })]);
 };
 const mkIconBtn = (icon, label, onPress, opts) => {
   const o = opts || {};
-  if (typeof ui.iconButton === "function") return ui.iconButton({ key: o.key, icon, label, size: "small", variant: o.variant || "ghost", onPress });
+  if (typeof ui.iconButton === "function") return ui.iconButton({ key: o.key, icon, label, size: "small", variant: o.variant || "ghost", shrink: false, onPress });
   return mkBtn(o.fallback || label, onPress, { key: o.key, variant: o.variant, color: o.color });
 };
 const mkPill = (spec) => {
@@ -135,13 +154,13 @@ const mkSeg = (spec) => ui.row({ key: spec.key, gap: 2, align: "center", shrink:
     color: active ? C.s : C.m,
   });
 }));
-const mkCode = (text, key) => {
+const mkCode = (text, key, full) => {
   const s = String(text || "");
   if (typeof ui.code === "function") {
-    const node = safe(() => ui.code({ key, content: s, language: "diff", wrap: false, lineNumbers: true, maxLines: 120 }));
+    const node = safe(() => ui.code({ key, content: s, language: "diff", wrap: true, lineNumbers: true, maxLines: full ? 120 : 32 }));
     if (node) return node;
   }
-  return ui.text(s, { key, size: 10, mono: true, color: C.b, minW: 0 });
+  return ui.text(s, { key, size: 10, mono: true, wrap: true, color: C.b, minW: 0 });
 };
 const mkGauge = (pct) => {
   const fill = pct <= 0 ? 0 : Math.min(4, Math.ceil(Math.min(100, pct) / 25));
@@ -169,10 +188,11 @@ module.exports = plugin.defineWindow((ctx) => {
   const CLI = Object.freeze({ client: "gui", clientId: CID });
   const sig = ctx.CreateSignal(), snaps = new Map(), boards = new Map(), seen = new Set(), busy = new Set(), bBusy = new Set(), pingAt = new Map();
   const autoOpened = new Set(), dismissedIds = new Set(), expPosts = new Set(), spools = new Map(), spoolBusy = new Set(), spoolErr = new Map();
-  const openDiffs = new Set(), diffsCache = new Map(), diffBusy = new Set();
+  const openDiffs = new Set(), fullDiffs = new Set(), diffsCache = new Map(), diffBusy = new Set();
   let dead = false, byeSent = false, open = true, showSet = false, pShowSet = false, postOpen = false, planOpen = true;
-  let aSid = "", aDir = "", aSrv = "", pSid = "", gen = 0, kaTimer = null, kaTask = null, splitSize = 320;
+  let aSid = "", aDir = "", aSrv = "", pSid = "", gen = 0, kaTimer = null, kaTask = null, splitSize = 280, splitTouched = false, sideSized = false;
   let panelMounted = false, panelOpen = false, lastSwId = "", kFilt = "all", wFilt = "", qText = "", bTab = "roster", bVer = 0, jumpIdx = -1;
+  let feedSig = "", rowVerMap = new Map(), lastFeedSeq = 0, atBottom = true, newBelow = 0;
 
   safe(() => {
     const raw = uiStore ? (typeof uiStore.Get === "function" ? uiStore.Get() : typeof uiStore.get === "function" ? uiStore.get() : uiStore.value) : null;
@@ -192,8 +212,22 @@ module.exports = plugin.defineWindow((ctx) => {
     });
   };
   const clearEphemeralCaches = () => {
-    expPosts.clear(); spools.clear(); spoolBusy.clear(); spoolErr.clear();
-    openDiffs.clear(); diffsCache.clear(); diffBusy.clear();
+    expPosts.clear(); spools.clear(); spoolBusy.clear(); spoolErr.clear(); rowVerMap.clear();
+    openDiffs.clear(); fullDiffs.clear(); diffsCache.clear(); diffBusy.clear();
+    feedSig = ""; lastFeedSeq = 0; atBottom = true; newBelow = 0;
+  };
+  const bumpRowVer = (seq) => { if (seq != null) rowVerMap.set(seq, (rowVerMap.get(seq) || 0) + 1); };
+  const sizeSideOnce = () => {
+    if (sideSized || !Layout) return;
+    sideSized = true;
+    const vw = safe(() => {
+      if (typeof App?.WindowWidth === "function") return App.WindowWidth();
+      if (typeof Layout.ViewportWidth === "function") return Layout.ViewportWidth();
+      return 0;
+    });
+    const target = typeof vw === "number" && vw >= 640 ? Math.max(340, Math.min(420, Math.round(vw * 0.30))) : 380;
+    if (typeof Layout.ResizeSide === "function") safe(() => Layout.ResizeSide(target));
+    if (typeof Layout.SetPanelCompact === "function") safe(() => Layout.SetPanelCompact("board", true));
   };
 
   const qEd = safe(() => (typeof ctx.CreateEditor === "function" ? ctx.CreateEditor("") : null));
@@ -204,6 +238,7 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   if (qEd && qEd.Changed && typeof qEd.Changed.Connect === "function") safe(() => qEd.Changed.Connect(() => { qText = readEd(); bVer += 1; draw(); }));
   const live = () => Boolean(Srv && typeof Srv.IsLive === "function" && Srv.IsLive());
+  const canWrite = () => !(Srv && typeof Srv.CanWrite === "function" && safe(() => Srv.CanWrite()) === false);
   const draw = () => { if (!dead && sig) safe(() => sig.Fire()); };
   const ro = (d, s, t) => ({ timeout: t || 10, ...(d ? { directory: d } : {}), ...(s ? { server: s } : {}) });
 
@@ -274,7 +309,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (!dead && g === gen) capPut(spoolErr, seq, "Failed to load spooled post", 32);
       } finally {
         if (g === gen) spoolBusy.delete(seq);
-        bVer += 1; draw();
+        bumpRowVer(seq); draw();
       }
     }));
   };
@@ -310,6 +345,7 @@ module.exports = plugin.defineWindow((ctx) => {
     } else if (!wasOpen && Layout && typeof Layout.TogglePanel === "function") {
       safe(() => Layout.TogglePanel("board", id ? { sessionId: id } : undefined));
     }
+    sizeSideOnce();
     if (id) loadBoard(id, aDir, aSrv, true);
   };
 
@@ -358,15 +394,29 @@ module.exports = plugin.defineWindow((ctx) => {
       if (Array.isArray(ok.workers)) for (const w of ok.workers) if (w && w.sessionId) putMap(boards, w.sessionId, ok, csid);
       putMap(boards, sid, ok, csid);
       if (csid) putMap(boards, csid, ok, csid);
+      const msgs = Array.isArray(ok.messages) ? ok.messages : [];
+      const lastM = msgs.length ? msgs[msgs.length - 1] : null;
+      const headS = ok.stats && ok.stats.headSeq != null ? ok.stats.headSeq : (lastM ? lastM.seq : 0);
+      const sigStr = msgs.length + ":" + headS + ":" + (lastM ? String(lastM.body || "").length : 0);
+      if (sigStr !== feedSig) {
+        if (lastFeedSeq > 0 && headS > lastFeedSeq && !atBottom) newBelow += Math.max(1, headS - lastFeedSeq);
+        lastFeedSeq = headS;
+        feedSig = sigStr;
+        bVer += 1;
+      }
     } else {
       putMap(boards, sid, null, "");
+      if (feedSig !== "") { feedSig = ""; bVer += 1; }
     }
-    bVer += 1;
     draw();
   };
 
   const runControl = (sid, action, extra, confirmSpec) => {
     if (dead || !sid || !safe(live)) return;
+    if (!canWrite()) {
+      if (Toast && typeof Toast.Show === "function") safe(() => Toast.Show({ title: "Swarm", description: "Server is read-only; controls disabled.", variant: "default" }));
+      return;
+    }
     safe(() => task.spawn(async () => {
       try {
         if (confirmSpec && Dialog && typeof Dialog.ConfirmAsync === "function") {
@@ -539,7 +589,9 @@ module.exports = plugin.defineWindow((ctx) => {
         return view.Memo("usw-sidebar", sig.Version() + ":" + sid + ":" + (view && view.dark ? 1 : 0), () => {
           const vs = visibleSnap(sid);
           if (!vs) return null;
-          const { sn, sw, isPost } = vs, ws = sortW(sn.workers), isOpen = isPost ? postOpen : open;
+          const { sn, sw, isPost } = vs, ws = sortW(sn.workers, Ses), isOpen = isPost ? postOpen : open;
+          const permWs = ws.filter((w) => getPerm(w, Ses)), permN = permWs.length;
+          const permLbl = permN > 0 ? permN + (permWs.some((w) => getPerm(w, Ses).kind === "ask") && !permWs.some((w) => getPerm(w, Ses).kind === "perm") ? " ask" : " perm") : "";
           const pT = sn.planTotal || 0, pD = sn.planDone || 0, body = [];
           const boardBtn = mkBtn("Board", () => openPanel(sid), { key: "usw-sb-board", color: C.a });
           if (isPost) {
@@ -561,11 +613,14 @@ module.exports = plugin.defineWindow((ctx) => {
             const isP = sw.status === "paused", bill = isErr(sw.pauseReason) || ws.some((w) => w.state === "paused" && isErr(w.pauseReason));
             const sp = isP && PT[sw.pauseReason] ? " " + PT[sw.pauseReason] : "";
             const sc = isP ? (isErr(sw.pauseReason) ? C.e : C.w) : C.ok;
-            const left = [tx(isOpen ? "\u25be" : "\u25b8", C.m), tx("Swarm", C.s, { size: 12, weight: "semibold" }), ui.text((isP ? "\u25d0 " : "\u25cf ") + sw.status + sp, { ...TF, color: sc })];
+            const tight = !isOpen || permN > 0 || ps > 0 || sn.unmerged > 0;
+            const stTxt = tight ? (isP ? "\u25d0" : "\u25cf") : ((isP ? "\u25d0 " : "\u25cf ") + sw.status + sp);
+            const left = [tx(isOpen ? "\u25be" : "\u25b8", C.m), tx("Swarm", C.s, { size: 12, weight: "semibold" }), ui.text(stTxt, { ...(tight ? T : TF), color: sc })];
+            if (permN > 0) left.push(tx(permLbl, C.w, { tabular: true }));
             if (!isOpen && ps > 0) left.push(tx("!" + ps, bill ? C.e : C.w, { tabular: true }));
             if (!isOpen && sn.unmerged > 0) left.push(tx(sn.unmerged + "u", C.w, { tabular: true }));
-            if (pT > 0) left.push(tx(pD + "/" + pT + "\u2713", pD >= pT ? C.ok : C.m, { tabular: true }));
-            left.push(tx("#" + (sn.head || 0) + " \u00b7 " + wk + "/" + ws.length, C.m, { tabular: true }));
+            if (pT > 0 && !tight) left.push(tx(pD + "/" + pT + "\u2713", pD >= pT ? C.ok : C.m, { tabular: true }));
+            left.push(tx("#" + (sn.head || 0) + " \u00b7 " + wk + "/" + ws.length, C.m, { ...TF, tabular: true }));
             body.push(ui.row({ ...ROW, key: "usw-hdr" }, [
               ui.row({ ...CLK, key: "usw-hdr-tog", grow: 1, shrink: true, gap: 6, align: "center", minW: 0, onPress: () => { open = !open; draw(); } }, left),
               boardBtn,
@@ -592,25 +647,25 @@ module.exports = plugin.defineWindow((ctx) => {
             const liveW = [], setW = [];
             for (const w of ws) {
               const cur = Boolean(w.sessionId && sid === w.sessionId);
-              if (isSet(w) && !cur) setW.push(w);
+              if (isSet(w) && !cur && !getPerm(w, Ses)) setW.push(w);
               else liveW.push(w);
             }
             const canFold = ws.length > 6 && setW.length >= 2, vis = canFold && !showSet ? liveW : ws;
-            const wRows = vis.map((w, i) => {
+            const wRows = vis.map((w) => {
               const st = w.state || "stopped", cur = Boolean(w.sessionId && sid === w.sessionId), deadW = st === "stopped" || st === "killed";
-              const mg = w.workspace === "worktree" && Boolean(w.mergedAt), pErr = isErr(w.pauseReason);
-              const gc = st === "working" ? C.ok : st === "paused" ? (pErr ? C.e : C.w) : C.m;
-              const wp = st === "paused" && PT[w.pauseReason] ? PT[w.pauseReason] : "";
-              const turns = (w.turns != null ? w.turns : (w.turnsUsed || 0)) + (st === "working" ? 1 : 0);
+              const mg = w.workspace === "worktree" && Boolean(w.mergedAt), pErr = isErr(w.pauseReason), pm = getPerm(w, Ses);
+              const gc = pm ? C.w : st === "working" ? C.ok : st === "paused" ? (pErr ? C.e : C.w) : C.m;
+              const wp = pm ? pm.kind : (st === "paused" && PT[w.pauseReason] ? PT[w.pauseReason] : "");
+              const turns = w.turns != null ? w.turns : (w.turnsUsed || 0);
               const tail = mg ? "wt\u2713" : w.workspace === "worktree" ? "wt " : "  \u00b7";
-              const nm = String(w.name || "?").replace(/^@/, "");
-              const rp = w.sessionId && !cur ? { ...ROW, ...CLK, key: "usw-w-" + i, selected: false, onPress: () => nav(w.sessionId) } : { ...ROW, key: "usw-w-" + i, selected: cur };
+              const nm = String(w.name || "?").replace(/^@/, ""), sk = slugKey(nm);
+              const rp = isSes(w.sessionId) && !cur ? { ...ROW, ...CLK, key: "usw-w-" + sk, selected: false, onPress: () => nav(w.sessionId) } : { ...ROW, key: "usw-w-" + sk, selected: cur };
               const kids = [
-                tx(GL[st] || "\u00d7", gc),
+                tx(pm ? "\u25d0" : (GL[st] || "\u00d7"), gc),
                 ui.text(nm, { ...T, truncate: true, shrink: true, minW: 0, color: cur ? C.a : deadW ? C.m : C.b, weight: cur ? "semibold" : "regular" }),
                 ui.text(sm(w.model), { ...TF, color: C.m }),
               ];
-              if (wp) kids.push(tx(wp, pErr ? C.e : C.w, TM));
+              if (wp) kids.push(tx(wp, pm ? C.w : pErr ? C.e : C.w, TM));
               kids.push(tx(turns + "t", C.m, TM), tx(tail, mg ? C.ok : C.m, TM));
               return ui.row(rp, kids);
             });
@@ -637,17 +692,18 @@ module.exports = plugin.defineWindow((ctx) => {
         return view.Memo("usw-hdr-pill", sig.Version() + ":" + sid + ":" + (props && props.compact ? 1 : 0), () => {
           const vs = visibleSnap(sid);
           if (!vs) return null;
-          const { sn, sw, isPost } = vs, ws = sortW(sn.workers);
+          const { sn, sw, isPost } = vs, ws = sortW(sn.workers, Ses);
           const wk = ws.filter((w) => w.state === "working").length, isP = sw.status === "paused";
+          const permN = ws.filter((w) => getPerm(w, Ses)).length;
           const pT = sn.planTotal || 0, pD = sn.planDone || 0;
           const label = props && props.compact
-            ? wk + "/" + ws.length
-            : "Swarm \u00b7 " + (isPost ? (sn.unmerged > 0 ? sn.unmerged + "u" : "done") : wk + "/" + ws.length) + (pT > 0 ? " \u00b7 " + pD + "/" + pT + "\u2713" : "") + " \u00b7 #" + (sn.head || 0);
+            ? (permN > 0 ? permN + "p \u00b7 " : "") + wk + "/" + ws.length
+            : "Swarm \u00b7 " + (permN > 0 ? permN + " perm \u00b7 " : "") + (isPost ? (sn.unmerged > 0 ? sn.unmerged + "u" : "done") : wk + "/" + ws.length + "w") + (pT > 0 ? " \u00b7 " + pD + "/" + pT + "\u2713" : "") + " \u00b7 #" + (sn.head || 0);
           return mkPill({
             key: "usw-hpill",
             text: label,
-            icon: isP ? "paused" : isPost ? "complete" : "status",
-            tone: isP ? (isErr(sw.pauseReason) ? "danger" : "warning") : isPost && sn.unmerged > 0 ? "warning" : "success",
+            icon: permN > 0 || isP ? "outline-hexagonal-warning" : isPost ? "complete" : "status",
+            tone: permN > 0 ? "warning" : isP ? (isErr(sw.pauseReason) ? "danger" : "warning") : isPost && sn.unmerged > 0 ? "warning" : "success",
             onPress: () => togglePanel(sid),
           });
         });
@@ -664,11 +720,24 @@ module.exports = plugin.defineWindow((ctx) => {
           const sid = resolveSid(props);
           const vs = visibleSnap(sid);
           if (!vs) return null;
-          const { sn, sw } = vs, isP = sw.status === "paused";
-          if (!isP && !(sn.unmerged > 0)) return null;
+          const { sn, sw } = vs, isP = sw.status === "paused", ws = sortW(sn.workers, Ses);
+          const permW = ws.find((w) => getPerm(w, Ses)), perm = permW ? getPerm(permW, Ses) : null;
+          if (!perm && !isP && !(sn.unmerged > 0)) return null;
+          if (perm) {
+            return {
+              label: "Needs approval \u00b7 " + String(permW.name || "?").replace(/^@/, ""),
+              icon: "outline-hexagonal-warning",
+              tone: "warning",
+              title: "Worker waiting for approval",
+              rows: [
+                { label: "Tool", value: perm.action + (perm.summary ? ": " + perm.summary : "") },
+                ...(perm.since ? [{ label: "Waiting", value: fmtAge(perm.since) }] : []),
+              ],
+            };
+          }
           return {
             label: isP ? "Swarm paused" + (PT[sw.pauseReason] ? " \u00b7 " + PT[sw.pauseReason] : "") : "Swarm \u00b7 " + sn.unmerged + " unmerged",
-            icon: isP ? "paused" : "outline-hexagonal-warning",
+            icon: "outline-hexagonal-warning",
             tone: isP && isErr(sw.pauseReason) ? "danger" : "warning",
             title: isP ? "Swarm paused" : "Unmerged worktrees",
             rows: [
@@ -685,21 +754,27 @@ module.exports = plugin.defineWindow((ctx) => {
   // 4. Native OpenCode Desktop Right-Pane Board Cockpit (beside Review | Terminal | Open file)
   if (typeof ctx.AddPanel === "function") {
     safe(() => ctx.AddPanel({
-      id: "board", title: "Swarm", icon: "status", order: 25, width: 408,
+      id: "board", title: "Swarm", icon: "status", order: 25, width: 380,
       mobile: { title: "Swarm", order: 45, kind: "tab", icon: "status" },
-      onClose: () => {
+      onClose: (props) => {
         panelOpen = false;
         panelMounted = false;
-        const sn = aSid ? snaps.get(aSid) : null, swId = sn && sn.swarm && sn.swarm.id ? sn.swarm.id : lastSwId;
+        const cSid = (props && props.sessionId) || aSid;
+        const sn = cSid ? snaps.get(cSid) : null, swId = sn && sn.swarm && sn.swarm.id ? sn.swarm.id : lastSwId;
         if (swId) { dismissedIds.add(swId); saveDismissed(); }
       },
       render: (view, props) => {
         try {
           panelMounted = true;
           panelOpen = true;
+          sizeSideOnce();
+          const pH = props && typeof props.height === "number" && props.height > 0 ? props.height : 680;
+          const autoSplit = Math.max(180, Math.min(340, Math.round(pH * 0.48)));
+          const maxSplit = Math.max(180, pH - 180);
+          const curSplit = splitTouched ? Math.max(140, Math.min(maxSplit, splitSize)) : autoSplit;
           const sid = resolveSid(props);
           if (sid && !boards.has(sid) && !bBusy.has(sid)) safe(() => task.defer(() => loadBoard(sid, aDir, aSrv, false)));
-          return view.Memo("usw-panel", sig.Version() + ":" + bVer + ":" + splitSize + ":" + sid + ":" + kFilt + ":" + wFilt + ":" + bTab + ":" + (pShowSet ? 1 : 0) + ":" + (planOpen ? 1 : 0), () => {
+          return view.Memo("usw-panel", sig.Version() + ":" + bVer + ":" + curSplit + ":" + newBelow + ":" + sid + ":" + kFilt + ":" + wFilt + ":" + bTab + ":" + (pShowSet ? 1 : 0) + ":" + (planOpen ? 1 : 0), () => {
             const bd = sid ? boards.get(sid) : null, sn = sid ? snaps.get(sid) : null;
             const sw = (bd && bd.swarm) || (sn && sn.swarm);
             if (!sw) {
@@ -708,7 +783,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 tx("Run /swarm <task> to start a coordinated swarm.", C.m),
               ]);
             }
-            const ws = sortW((bd && bd.workers) || (sn && sn.workers) || []);
+            const ws = sortW((bd && bd.workers) || (sn && sn.workers) || [], Ses);
             const stObj = (bd && bd.stats) || {};
             const head = stObj.headSeq != null ? stObj.headSeq : (sn && sn.head) || 0;
             const wk = ws.filter((w) => w.state === "working").length;
@@ -732,8 +807,9 @@ module.exports = plugin.defineWindow((ctx) => {
             if (unm > 0) {
               topBtns.push(mkBtn("Land " + unm, () => runControl(sid, "merge_all", null, { title: "Land all worktrees", body: "Squash-merge " + unm + " unmerged worker worktree(s) into base?", confirmLabel: "Land all", cancelLabel: "Cancel" }), { key: "usw-act-land", variant: "secondary", color: C.w }));
             }
-            topBtns.push(mkIconBtn("refresh", "Refresh", () => loadBoard(sid, aDir, aSrv, true), { key: "usw-act-ref", color: C.m, fallback: "\u21bb" }));
-            const teleBar = mkFrame({ key: "usw-p-top", w: "full", fill: "surface-1", border: "border-weak", borderSides: B_BOT, px: 10, py: 6, gap: 3, minW: 0 }, [
+            topBtns.push(mkIconBtn("refresh", "Refresh", () => { load(sid, aDir, aSrv, true); loadBoard(sid, aDir, aSrv, true); }, { key: "usw-act-ref", color: C.m, fallback: "\u21bb" }));
+            const curW = ws.find((w) => w.sessionId && sid === w.sessionId), curRole = curW ? cleanRole(curW.roleLabel) : "";
+            const teleKids = [
               ui.row({ w: "full", gap: 6, align: "center", minW: 0 }, [
                 tx(isP ? "\u25d0" : isStop ? "\u2713" : "\u25cf", isP ? (isErr(sw.pauseReason) ? C.e : C.w) : isStop ? C.m : C.ok),
                 ui.text(sw.title || "Swarm", { ...TF, color: C.s, size: 12, weight: "semibold" }),
@@ -744,26 +820,46 @@ module.exports = plugin.defineWindow((ctx) => {
                 ui.text(Math.round(pct) + "% \u00b7 " + tok(stObj.tokens != null ? stObj.tokens : sw.tokensUsed) + " \u00b7 " + mins + "/" + (sw.maxMinutes || 0) + "m", { ...TF, color: pct >= 100 ? C.e : pct >= 80 ? C.w : C.m, mono: true, tabular: true }),
                 qN > 0 ? tx(qN + "q", C.m, TM) : null,
                 pTot > 0 ? tx(pDone + "/" + pTot + "\u2713", pDone >= pTot ? C.ok : C.m, TM) : null,
-                tx("#" + head + " \u00b7 " + wk + "/" + ws.length, C.m, TM),
+                tx("#" + head + " \u00b7 " + wk + "/" + ws.length + "w", C.m, TM),
               ].filter(Boolean)),
-            ]);
+            ];
+            if (curRole) teleKids.push(ui.text(String(curW.name || "?").replace(/^@/, "") + " \u00b7 " + curRole, { size: 10, color: C.m, noWrap: true, truncate: true, shrink: true, minW: 0 }));
+            if (!canWrite()) teleKids.push(ui.text("Server is read-only; controls disabled.", { size: 10, color: C.w, noWrap: true, truncate: true, shrink: true, minW: 0 }));
+            const teleBar = mkFrame({ key: "usw-p-top", w: "full", fill: "surface-1", border: "border-weak", borderSides: B_BOT, px: 10, py: 6, gap: 3, minW: 0 }, teleKids);
 
-            // 4b. Incident / Barrier Strip (only when paused or barriers open)
+            // 4b. Incident / Needs-Approval / Barrier Strip
             const bars = (bd && Array.isArray(bd.barriers) ? bd.barriers : []);
             const barTgt = bars.length ? bars.flatMap((b) => Array.isArray(b.targets) ? b.targets : []) : (sn && Array.isArray(sn.barrierTargets) ? sn.barrierTargets : []);
+            const permW = ws.find((w) => getPerm(w, Ses)), perm = permW ? getPerm(permW, Ses) : null;
             let incBar = null;
-            if (isP || barTgt.length) {
-              const incKids = [
-                tx(isP ? "!" : "\u25cb", isP && isErr(sw.pauseReason) ? C.e : C.w, TM),
-                ui.text(isP ? ("Paused: " + humanReason(sw.pauseReason || "manual")) : ("wait: " + fmtBar(barTgt)), { ...TF, color: isP && isErr(sw.pauseReason) ? C.e : C.w }),
-              ];
-              if (isP && (sw.pauseReason === "billing_exhausted" || sw.pauseReason === "rate_limited" || sw.pauseReason === "coordinator_failed")) {
-                incKids.push(mkBtn("Switch All\u2026", () => pickModel(sid, "all"), { key: "usw-inc-swall", color: C.w }));
+            if (isP || perm || barTgt.length) {
+              const incRows = [];
+              if (isP) {
+                const incKids = [
+                  tx("!", isErr(sw.pauseReason) ? C.e : C.w, TM),
+                  ui.text("Paused: " + humanReason(sw.pauseReason || "manual"), { ...TF, color: isErr(sw.pauseReason) ? C.e : C.w }),
+                ];
+                if (sw.pauseReason === "billing_exhausted" || sw.pauseReason === "rate_limited" || sw.pauseReason === "coordinator_failed") {
+                  incKids.push(mkBtn("Switch All\u2026", () => pickModel(sid, "all"), { key: "usw-inc-swall", color: C.w }));
+                }
+                incKids.push(mkBtn("+Extend", () => runControl(sid, "resume", { extend: true }), { key: "usw-act-ext", color: C.a }));
+                incRows.push(ui.row({ w: "full", gap: 6, align: "center", minW: 0 }, incKids));
               }
-              if (isP) incKids.push(mkBtn("+Extend", () => runControl(sid, "resume", { extend: true }), { key: "usw-act-ext", color: C.a }));
-              incBar = mkFrame({ key: "usw-p-inc", w: "full", fill: "surface-1", border: "border-weak", borderSides: B_BOT, px: 10, py: 4, minW: 0 }, [
-                ui.row({ w: "full", gap: 6, align: "center", minW: 0 }, incKids),
-              ]);
+              if (perm) {
+                const age = perm.since ? " \u00b7 " + fmtAge(perm.since) : "";
+                const pKids = [
+                  tx("!", C.w, TM),
+                  ui.text("Needs approval: " + String(permW.name || "?").replace(/^@/, "") + " \u00b7 " + perm.action + (perm.summary ? ": " + perm.summary : "") + age, { ...TF, color: C.w }),
+                ];
+                if (isSes(permW.sessionId)) pKids.push(mkBtn("Open tab", () => nav(permW.sessionId), { key: "usw-inc-open", color: C.a }));
+                incRows.push(ui.row({ key: "usw-inc-perm", w: "full", gap: 6, align: "center", minW: 0 }, pKids));
+              } else if (!isP && barTgt.length) {
+                incRows.push(ui.row({ w: "full", gap: 6, align: "center", minW: 0 }, [
+                  tx("\u25cb", C.w, TM),
+                  ui.text("wait: " + fmtBar(barTgt), { ...TF, color: C.w }),
+                ]));
+              }
+              incBar = mkFrame({ key: "usw-p-inc", w: "full", fill: "surface-1", border: "border-weak", borderSides: B_BOT, px: 10, py: 4, gap: 2, minW: 0 }, incRows);
             }
 
             // 4c. Zero-Narrator Plan Strip (when planView is populated)
@@ -852,28 +948,42 @@ module.exports = plugin.defineWindow((ctx) => {
                 const lbl = isExp ? "Collapse" : (spLoading ? "Loading\u2026" : "Expand");
                 rows.push(ui.row({ w: "full", gap: 6, align: "center", minW: 0 }, [
                   mkBtn(lbl, () => {
-                    if (isExp) { expPosts.delete(m.seq); bVer += 1; draw(); return; }
+                    if (isExp) { expPosts.delete(m.seq); bumpRowVer(m.seq); draw(); return; }
                     expPosts.add(m.seq);
                     if (m.spoolPath && !spEntry) loadSpool(sid, m.seq);
-                    else { bVer += 1; draw(); }
+                    else { bumpRowVer(m.seq); draw(); }
                   }, { key: "usw-exp-" + m.seq, color: C.a }),
                 ]));
               }
               return mkFrame({ key: "usw-m-" + m.seq, w: "full", fill: "bg-base", border: "border-weak", borderSides: B_BOT, px: 10, py: 6, gap: 2, minW: 0 }, rows);
             };
             const fbStart = Math.max(0, fMsgs.length - 80);
+            const rowVers = fMsgs.map((m) => (m ? (rowVerMap.get(m.seq) || 0) : 0));
             const feedNode = !fMsgs.length
               ? ui.col({ key: "usw-nofeed", w: "full", pad: 12, fill: "bg-base" }, [tx(bd ? "No matching board posts." : "Loading board\u2026", C.m)])
               : (typeof ui.virtualList === "function"
                 ? ui.virtualList({
                   key: "usw-vlist", w: "full", h: "full", minH: 0, count: fMsgs.length, estimatedRowHeight: 54,
                   version: bVer, scrollY: true,
-                  ...(jumpIdx >= 0 ? { scrollToIndex: jumpIdx } : {}),
+                  rowKey: (idx) => String(fMsgs[idx] ? fMsgs[idx].seq : idx),
+                  rowVersions: rowVers,
+                  onScroll: (ev) => {
+                    if (!ev || typeof ev !== "object") return;
+                    const near = (typeof ev.fy === "number" && ev.fy >= 0.96) || (typeof ev.maxY === "number" && typeof ev.y === "number" && (ev.maxY - ev.y) < 32);
+                    if (near !== atBottom) { atBottom = near; if (near && newBelow > 0) { newBelow = 0; draw(); } }
+                  },
+                  ...(jumpIdx >= 0 ? { scrollToIndex: jumpIdx } : atBottom && fMsgs.length > 0 && newBelow === 0 ? { scrollToIndex: fMsgs.length - 1 } : {}),
                   renderRow: renderMsg,
                 })
                 : ui.col({ key: "usw-vlist", w: "full", grow: 1, minH: 0, scrollY: true, minW: 0 }, fMsgs.slice(fbStart).map((_m, i) => renderMsg(fbStart + i))));
             jumpIdx = -1;
-            const topPane = ui.col({ key: "usw-pane-top", w: "full", h: "full", minH: 0, fill: "bg-base", minW: 0 }, [filtBar, feedNode]);
+            const topKids = [filtBar, feedNode];
+            if (newBelow > 0 && !atBottom) {
+              topKids.push(ui.row({ key: "usw-new-bar", w: "full", px: 10, py: 3, align: "center", fill: "surface-1" }, [
+                mkBtn("\u2193 " + newBelow + " new", () => { atBottom = true; newBelow = 0; jumpIdx = fMsgs.length - 1; draw(); }, { key: "usw-jump-new", color: C.a }),
+              ]));
+            }
+            const topPane = ui.col({ key: "usw-pane-top", w: "full", h: "full", minH: 0, fill: "bg-base", minW: 0 }, topKids);
 
             // 4f. Bottom Pane: 2-Line Roster (+ ui.code Diff Drawer) | Leases & Barriers
             const leases = (bd && Array.isArray(bd.leases)) ? bd.leases : [];
@@ -893,31 +1003,35 @@ module.exports = plugin.defineWindow((ctx) => {
             const botRows = [];
             if (bTab === "roster") {
               const liveW = [], setW = [];
-              for (const w of ws) (isSet(w) && !w.salvageRef ? setW : liveW).push(w);
+              for (const w of ws) (isSet(w) && !w.salvageRef && !getPerm(w, Ses) ? setW : liveW).push(w);
               const canFold = ws.length > 8 && setW.length >= 2, vis = canFold && !pShowSet ? liveW : ws;
-              vis.forEach((w, idx) => {
+              vis.forEach((w) => {
                 const st = w.state || "stopped", deadW = st === "stopped" || st === "killed";
-                const mg = w.workspace === "worktree" && Boolean(w.mergedAt), pErr = isErr(w.pauseReason);
-                const gc = st === "working" ? C.ok : st === "paused" ? (pErr ? C.e : C.w) : C.m;
-                const wp = st === "paused" && PT[w.pauseReason] ? PT[w.pauseReason] : "";
-                const nm = String(w.name || "?").replace(/^@/, "");
-                const turns = (w.turns != null ? w.turns : (w.turnsUsed || 0)) + (st === "working" ? 1 : 0);
+                const mg = w.workspace === "worktree" && Boolean(w.mergedAt), pErr = isErr(w.pauseReason), pm = getPerm(w, Ses);
+                const gc = pm ? C.w : st === "working" ? C.ok : st === "paused" ? (pErr ? C.e : C.w) : C.m;
+                const wp = pm ? pm.kind : (st === "paused" && PT[w.pauseReason] ? PT[w.pauseReason] : "");
+                const nm = String(w.name || "?").replace(/^@/, ""), sk = slugKey(nm), rawRole = String(w.roleLabel || "").trim(), rLbl = cleanRole(rawRole);
+                const turns = w.turns != null ? w.turns : (w.turnsUsed || 0);
                 const df = diffs[nm], unmWt = w.workspace === "worktree" && !mg && st !== "killed";
                 const hasDiff = w.workspace === "worktree" || Boolean(w.salvageRef);
-                const diffOpen = openDiffs.has(nm);
+                const diffOpen = openDiffs.has(nm), isFullDiff = fullDiffs.has(nm);
                 const line1 = [
-                  tx(GL[st] || "\u00d7", gc),
+                  tx(pm ? "\u25d0" : (GL[st] || "\u00d7"), gc),
                   ui.text(nm, { ...TF, color: deadW ? C.m : C.s, weight: "semibold" }),
                 ];
-                if (wp) line1.push(tx(wp, pErr ? C.e : C.w, TM));
+                if (wp) line1.push(tx(wp, pm ? C.w : pErr ? C.e : C.w, TM));
+                if (pm && pm.since) line1.push(tx(fmtAge(pm.since), C.w, TM));
+                else if (w.retryInfo && w.retryInfo.attempt > 0) line1.push(tx("r" + w.retryInfo.attempt, C.w, TM));
+                else if ((w.nudgeCount || 0) > 0 && st === "working") line1.push(tx("s" + w.nudgeCount, C.w, TM));
                 line1.push(tx(turns + "t", C.m, TM));
                 if (df && (df.ins || df.del)) {
                   line1.push(tx("+" + (df.ins || 0), C.ok, TM), tx("-" + (df.del || 0), C.e, TM));
                 } else {
                   line1.push(tx(mg ? "wt\u2713" : w.workspace === "worktree" ? "wt " : "  \u00b7", mg ? C.ok : C.m, TM));
                 }
-                const meta = sm(w.model) + (st === "queued" && Array.isArray(w.deps) && w.deps.length ? " \u00b7 deps:" + w.deps.slice(0, 2).join(",") : "");
-                const line2 = [ui.text(meta, { ...TF, color: C.m })];
+                const qTag = st === "queued" ? (w.queuedReason ? " \u00b7 " + cleanLine(w.queuedReason, 18) : (Array.isArray(w.deps) && w.deps.length ? " \u00b7 dep:" + w.deps.slice(0, 2).join(",") : "")) : "";
+                const meta = pm ? (pm.action + (pm.summary ? ": " + pm.summary : "")) : ((rLbl ? rLbl + " \u00b7 " : "") + sm(w.model) + qTag);
+                const line2 = [ui.text(meta, { ...TF, color: pm ? C.w : C.m })];
                 if (hasDiff) {
                   line2.push(mkBtn(diffOpen ? "Hide diff" : "Diff", () => {
                     if (openDiffs.has(nm)) { openDiffs.delete(nm); draw(); return; }
@@ -925,18 +1039,18 @@ module.exports = plugin.defineWindow((ctx) => {
                     const cached = diffsCache.get(nm);
                     if (!cached || !cached.ok) loadDiff(sid, nm, Boolean(w.salvageRef && (deadW || !w.worktreePath)));
                     else draw();
-                  }, { key: "usw-df-" + idx, color: diffOpen ? C.a : C.m }));
+                  }, { key: "usw-df-" + sk, color: diffOpen ? C.a : C.m }));
                 }
                 if (unmWt) {
-                  line2.push(mkBtn("Land", () => runControl(sid, "merge", { target: nm }, { title: "Land " + nm, body: "Squash-merge worktree for " + nm + "?", confirmLabel: "Land", cancelLabel: "Cancel" }), { key: "usw-lnd-" + idx, color: C.w }));
+                  line2.push(mkBtn("Land", () => runControl(sid, "merge", { target: nm }, { title: "Land " + nm, body: "Squash-merge worktree for " + nm + "?", confirmLabel: "Land", cancelLabel: "Cancel" }), { key: "usw-lnd-" + sk, color: C.w }));
                 }
                 if (!deadW) {
-                  line2.push(mkBtn("Model\u2026", () => pickModel(sid, nm), { key: "usw-mdl-" + idx, color: C.m }));
+                  line2.push(mkBtn("Model\u2026", () => pickModel(sid, nm), { key: "usw-mdl-" + sk, color: C.m }));
                 }
                 if (deadW || w.salvageRef) {
-                  line2.push(mkBtn("Respawn", () => runControl(sid, "respawn", { target: nm }, { title: "Respawn " + nm, body: "Spawn replacement adopting saved worktree/leases from " + nm + "?", confirmLabel: "Respawn", cancelLabel: "Cancel" }), { key: "usw-rsp-" + idx, color: C.a }));
+                  line2.push(mkBtn("Respawn", () => runControl(sid, "respawn", { target: nm }, { title: "Respawn " + nm, body: "Spawn replacement adopting saved worktree/leases from " + nm + "?", confirmLabel: "Respawn", cancelLabel: "Cancel" }), { key: "usw-rsp-" + sk, color: C.a }));
                 }
-                if (w.sessionId) line2.push(mkIconBtn("arrow-up-right", "Open tab", () => nav(w.sessionId), { key: "usw-tab-" + idx, color: C.m, fallback: "\u2197" }));
+                if (isSes(w.sessionId)) line2.push(mkIconBtn("arrow-up-right", "Open tab", () => nav(w.sessionId), { key: "usw-tab-" + sk, color: C.m, fallback: "\u2197" }));
                 const cardKids = [
                   ui.row({ w: "full", gap: 6, align: "center", minW: 0 }, line1),
                   ui.row({ w: "full", gap: 6, align: "center", pl: 14, minW: 0 }, line2),
@@ -946,12 +1060,20 @@ module.exports = plugin.defineWindow((ctx) => {
                   if (diffBusy.has(nm) && !dc) cardKids.push(tx("Loading diff\u2026", C.m, { px: 14, size: 10, mono: true }));
                   else if (dc && !dc.ok) cardKids.push(tx(dc.error || "No diff available", C.e, { px: 14, size: 10, mono: true }));
                   else if (dc && dc.ok) {
-                    const dBox = [mkCode(dc.diff || "(empty diff)", "usw-code-" + idx)];
+                    if (rawRole.length > 28) cardKids.push(ui.text(rawRole + " \u00b7 " + sm(w.model), { size: 10, color: C.m, px: 14, noWrap: true, truncate: true, shrink: true, minW: 0 }));
+                    const dLines = String(dc.diff || "").split("\n").length;
+                    const dBox = [mkCode(dc.diff || "(empty diff)", "usw-code-" + sk, isFullDiff)];
+                    if (dLines > 32) {
+                      dBox.push(mkBtn(isFullDiff ? "Compact" : "Full diff (" + dLines + "L)", () => {
+                        if (fullDiffs.has(nm)) fullDiffs.delete(nm); else fullDiffs.add(nm);
+                        draw();
+                      }, { key: "usw-dfull-" + sk, color: C.a }));
+                    }
                     if (dc.truncated) dBox.push(tx("(diff truncated at 64 KB)", C.m, TM));
-                    cardKids.push(ui.col({ key: "usw-dbox-" + idx, w: "full", pl: 14, pr: 4, py: 2, gap: 2, minW: 0 }, dBox));
+                    cardKids.push(ui.col({ key: "usw-dbox-" + sk, w: "full", pl: 14, pr: 4, py: 2, gap: 2, minW: 0 }, dBox));
                   }
                 }
-                botRows.push(mkFrame({ key: "usw-pr-" + idx, w: "full", border: "border-weak", borderSides: B_BOT, px: 10, py: 4, gap: 2, minW: 0 }, cardKids));
+                botRows.push(mkFrame({ key: "usw-pr-" + sk, w: "full", border: "border-weak", borderSides: B_BOT, px: 10, py: 4, gap: 2, minW: 0 }, cardKids));
               });
               if (canFold) {
                 const mgN = setW.filter((w) => w.workspace === "worktree" && Boolean(w.mergedAt)).length;
@@ -985,10 +1107,10 @@ module.exports = plugin.defineWindow((ctx) => {
             ]);
             const split = typeof ui.splitPane === "function"
               ? ui.splitPane({
-                key: "usw-split", dir: "vertical", size: splitSize, minSize: 140, maxSize: 560,
+                key: "usw-split", w: "full", h: "full", grow: 1, minH: 0, dir: "vertical", size: curSplit, minSize: 140, maxSize: maxSplit,
                 onResize: (ev) => {
                   const next = typeof ev === "number" ? ev : (ev && typeof ev.size === "number" ? ev.size : ev && typeof ev.value === "number" ? ev.value : 0);
-                  if (next >= 140 && next <= 560 && next !== splitSize) { splitSize = next; draw(); }
+                  if (next >= 140 && next <= maxSplit && Math.abs(next - curSplit) >= 4) { splitTouched = true; splitSize = next; draw(); }
                 },
               }, [topPane, botPane])
               : ui.col({ key: "usw-split", w: "full", grow: 1, minH: 0, minW: 0 }, [topPane, botPane]);

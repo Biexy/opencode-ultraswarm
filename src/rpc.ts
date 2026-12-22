@@ -1,14 +1,15 @@
-import type { DerivedThreadView, PauseReasonValue, UiSnapshot, UiSnapshotInput, WorkspaceMode } from "./types.ts"
+import type { DerivedThreadView, PauseReasonValue, PendingPrompt, RetryInfo, UiSnapshot, UiSnapshotInput, WorkspaceMode } from "./types.ts"
 
 const A = <T = unknown>() => ({ "~standard": { version: 1 as const, vendor: "usw", validate: (value: unknown) => ({ value: value as T }) } })
 const M = <I, O>() => ({ input: A<I>(), output: A<O>() }), E = <T>() => ({ schema: A<T>() })
-const O = "barriers,unmerged,diffStats,clockPaused,postStop,endedAt,endedReason,settledCount,salvageRef,baseRef,planView,queuedCount".split(",")
+const O = "barriers,unmerged,diffStats,clockPaused,postStop,endedAt,endedReason,settledCount,salvageRef,baseRef,planView,queuedCount,permCount,blockedOn".split(",")
 
 export const SWARM_RPC_ID = "ultraswarm.v1"
 export interface RpcWorker {
   name: string; sessionId: string; state: string; model: string | null; turnsUsed: number
   workspace: string; mergedAt?: number | null; pauseReason?: PauseReasonValue | null
   turns?: number; ws?: WorkspaceMode | (string & {}); readOnly?: boolean; roleLabel?: string | null; salvageRef?: string | null; baseRef?: string | null; deps?: string[]
+  pendingPrompt?: PendingPrompt; queuedReason?: string; retryInfo?: RetryInfo
 }
 export type RpcClientKind = "tui" | "gui"
 export interface RpcClientInput { client?: RpcClientKind; clientId?: string }
@@ -32,7 +33,7 @@ export interface RpcSnapshot {
   swarm: RpcSwarmSummary
   head: number; budgetPct: number; barriers: number; barrierTargets: string[]; unmerged: number; workers: RpcWorker[]
   clockPaused?: boolean; postStop?: boolean; endedAt?: number | null; endedReason?: string | null; settled?: number; settledCount?: number
-  queuedCount?: number; planDone?: number; planTotal?: number; planView?: DerivedThreadView[]
+  queuedCount?: number; permCount?: number; blockedOn?: string[]; planDone?: number; planTotal?: number; planView?: DerivedThreadView[]
 }
 export interface RpcToast { title?: string; message: string; variant: "info" | "success" | "warning" | "error"; sessionID?: string }
 export interface RpcChanged { sessionID: string; snapshot: RpcSnapshot | null }

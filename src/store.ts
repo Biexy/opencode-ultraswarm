@@ -12,7 +12,7 @@ export interface DbHealth { quickCheck: S; fkViolations: N; indexesOk: B; bytes:
 export interface PruneResult { ids: S[]; refs: { repoRoot: S; refName: S }[] }
 type SP = SqlParam; type O = OpenStoreOptions; type C = CloseStoreOptions; type SS = SwarmStore
 
-const pR = path.resolve, pD = path.dirname, ex = fs.existsSync, rm = fs.rmSync, SV = 5, SI = /^[a-z0-9_-]{1,64}$/i
+const pR = path.resolve, pD = path.dirname, ex = fs.existsSync, rm = fs.rmSync, SV = 6, SI = /^[a-z0-9_-]{1,64}$/i
 const P = (s: S) => `PRAGMA ${s}`, IDX = (n: S, b: S) => `CREATE INDEX IF NOT EXISTS idx_${n} ON ${b};`, W_TR = P("wal_checkpoint(TRUNCATE)")
 const SM_I = "SELECT 1 FROM sqlite_master WHERE type='index' AND name"
 const PRAG = "busy_timeout=5000,synchronous=NORMAL,foreign_keys=ON,wal_autocheckpoint=1000,journal_size_limit=16777216,temp_store=MEMORY".split(",").map((x) => `${P(x)};`).join("")
@@ -31,12 +31,12 @@ const V4I = V4.map(([n, b]) => IDX(n, b)).join("\n")
 export const SCHEMA_SQL = [
   TB("swarms", `id${T}${PK},title${TD("")},repo_root${TN},coordinator_session_id${TN},status${TD("active")},seq_head${Z},${CA}${IN},${UA}${IN},` +
     `max_minutes${I}${D}45,max_tokens${I}${D}2000000,max_cost_usd REAL,tokens_used${Z},turns_used${Z},cost_usd REAL${D}0,budget_warned${Z},` +
-    `spawns_this_turn${Z},coord_read_seq${Z},pause_reason${T},paused_at${I},plan_json${T}`),
+    `spawns_this_turn${Z},coord_read_seq${Z},pause_reason${T},paused_at${I},plan_json${T},post_compact${Z}`),
   "CREATE UNIQUE INDEX IF NOT EXISTS idx_swarms_active_coord ON swarms(coordinator_session_id) WHERE status IN ('active','paused');",
   IDX("swarms_status", `swarms(status,${UA})`), IDX("swarms_repo", "swarms(repo_root)"),
   TB("workers", `${FK},name${TN},session_id${TN} UNIQUE,agent${TD("")},model${T},variant${T},workspace${TD("inherit")},worktree_path${T},branch${T},` +
     `base_ref${T},state${TD("working")},read_only${Z},wait_since${Z},mentions_only${I}${D}1,dirty${Z},last_read_seq${Z},last_activity_at${IN},` +
-    `nudge_count${Z},turns_used${Z},fallback_index${Z},${CA}${IN},${UA}${IN},merged_at${I},merged_commit${T},merged_branch_sha${T},pause_reason${T},deps_json${T},${PK}(${SW},name)`),
+    `nudge_count${Z},turns_used${Z},fallback_index${Z},${CA}${IN},${UA}${IN},merged_at${I},merged_commit${T},merged_branch_sha${T},pause_reason${T},deps_json${T},role_label${T},queue_json${T},${PK}(${SW},name)`),
   TB("messages", `${FK},seq${IN},ts${IN},sender${TN},kind${TN},mentions_json${TD("[]")},reply_to${I},body${TN},summary${TD("")},spool_path${T},sha256${T},byte_len${Z},${PK}(${SW},seq)`),
   IDX("messages_kind", `messages(${SW},kind,seq)`), IDX("messages_sender", `messages(${SW},sender,seq)`),
   TB("message_mentions", `${SW}${TN},seq${IN},target${TN},${PK}(${SW},target,seq),FOREIGN KEY(${SW},seq) REFERENCES messages(${SW},seq) ON DELETE CASCADE`),
@@ -151,6 +151,7 @@ const mig = (db: A, m: B) => inTx(db, m, () => {
   if (cur < 3) db.exec(V3)
   if (cur < 4) add([[w, "pause_reason", T], [sw, "pause_reason", T], [sw, "paused_at", I]])
   if (cur < 5) add([[sw, "plan_json", T], [w, "deps_json", T]])
+  if (cur < 6) add([[sw, "post_compact", Z], [w, "role_label", T], [w, "queue_json", T]])
   db.exec(V4I); if (cur < SV) db.exec(P(`user_version=${SV}`))
 })
 const oInt = (p: S, o: O | undefined, ret: B): SS => {
@@ -166,7 +167,17 @@ const oInt = (p: S, o: O | undefined, ret: B): SS => {
     const v = rdV(db); vOk(v); let mut = false
     if (!v) { inTx(db, m, () => { if (!rdV(db)) db.exec(SCHEMA_SQL) }); mut = true }
     else if (v < SV) {
-      if (!m && ex(f)) { const b = `${f}.bak.v${v}`; r(() => db.exec(W_TR)); r(() => { fs.copyFileSync(f, b); ch6(b) }) }
+      if (!m && ex(f)) {
+        let busy = 0
+        for (let i = 0; i < 2; i++) {
+          const ck = os(db, W_TR)
+          busy = Number(ck?.busy ?? (ck ? Object.values(ck)[0] : 0))
+          if (!busy) break
+          if (i === 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+        }
+        if (busy) throw new Error(`DB_MIGRATE_ERR: WAL busy during v${v}->v${SV} backup; close other opencode-ultraswarm processes and retry`)
+        const b = `${f}.bak.v${v}`; fs.copyFileSync(f, b); ch6(b); hardenWinDir(pD(b))
+      }
       mig(db, m); mut = true
     } else if (!os(db, `${SM_I}='idx_workers_sched'`)) { inTx(db, m, () => db.exec(V4I)); mut = true }
     if (!m && (mut || !e0)) chW(f)
@@ -200,7 +211,7 @@ const pruneFinishedSwarms = (s: SS, keep = 25): PruneResult => {
   const ps = s.all<A>(`SELECT id FROM swarms WHERE status='paused' AND COALESCE(paused_at,${UA}) BETWEEN 1 AND ?`, Date.now() - 864e5)
   for (const p of ps) s.tx(() => {
     up(s, "swarms", "status='stopped',pause_reason=COALESCE(pause_reason,'archived')", "id=?", p.id)
-    up(s, "workers", "state='stopped'", `${SW}=? AND state NOT IN ('stopped','killed')`, p.id)
+    up(s, "workers", "state='stopped',queue_json=NULL", `${SW}=? AND state NOT IN ('stopped','killed')`, p.id)
     up(s, "barriers", "status='cancelled'", `${SW}=? AND status IN ('open','parked')`, p.id)
   })
   const rs = s.all<A>(`SELECT id,repo_root FROM swarms WHERE status='stopped' ORDER BY ${UA} DESC LIMIT -1 OFFSET ?`, Math.max(0, Math.floor(keep)))

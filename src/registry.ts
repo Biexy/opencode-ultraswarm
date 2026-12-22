@@ -1,6 +1,7 @@
 import type { Dirent } from "node:fs"
 import net from "node:net"
 import { getSwarmPolicies } from "./policy.ts"
+import { WORKER_SELECT_COLS } from "./runtime/types.ts"
 import { crypto, execFile, fs, GIT_RO_ENV, os, path, realpathNative as rpN, renameRetry, WORKER_NAME_RE as WNR } from "./security.ts"
 import {
   SCHEMA_VERSION, SAFE_ID_RE as SIR, capSet, checkDbHealth as cDH, chmodSafe as cS, ensurePrivateDir as ePD, openStore, shiftSwarmClock,
@@ -18,7 +19,7 @@ const [DO, PE, HY] = "DB_OPEN_CORRUPT,PUMP_ERR,hydrate".split(",") as [DiagCode,
 const DBF = "swarm.db", CTL = 6e5, NO = "network_offline", C0 = "coordinator", K0 = "worker", O = Object, P0 = Promise, J = JSON
 const { basename: bn, dirname: dn, join: pj, resolve: rsP } = path, { tmpdir } = os, { createHash } = crypto
 const PV = typeof __USW_VER__ === "string" ? __USW_VER__ : (() => {
-  try { return J.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version } catch { return "0.5.3" }
+  try { return J.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version } catch { return "0.6.0" }
 })()
 const pr = process, WIN = pr.platform === "win32"
 const ex = fs.existsSync, nw = Date.now, rn = Math.round, mx = Math.max, oF = O.fromEntries, oa = O.assign
@@ -184,7 +185,7 @@ export class SwarmRegistry implements RegistrySymbolApi {
           const i = sw.id, aw = sw.status === "active"; kn.add(i)
           if (sw.status === ST) continue
           if (fg.has(i)) { lv.add(i); continue }
-          const ws = qa(`${SL}* FROM workers ${WS} AND ${WQ}`, i), age = ts - mx(sw.created_at, sw.updated_at)
+          const ws = qa(`${SL}${WORKER_SELECT_COLS} FROM workers ${WS} AND ${WQ}`, i), age = ts - mx(sw.created_at, sw.updated_at)
           if (aw && !ws.length && !sw.seq_head && sm > 0 && age >= sm && !st.get<any>(
             `${SL}1 FROM workers ${WS} UNION ALL ${SL}1 FROM barriers ${WS} AND ${OP} LIMIT 1`, i, i,
           )) { st.run("UPDATE swarms SET status='stopped',updated_at=? WHERE id=?", ts, i); continue }

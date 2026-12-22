@@ -218,8 +218,8 @@ test('v0.5.1 narrow TUI sidebar (26..37 cols), pinned right rails, resize, budge
   const toml = fs.readFileSync(path.join(ROOT, 'gui', 'plugin.toml'), 'utf8');
   const verMatch = toml.match(/^\s*version\s*=\s*"([^"]+)"/m);
   assert.ok(verMatch, 'gui/plugin.toml must declare version');
-  assert.equal(verMatch[1], '0.5.1', 'gui/plugin.toml stays frozen at 0.5.1 in v0.5.3 to preserve Desktop plugin_trust');
-  assert.equal(pkg.version, '0.5.3');
+  assert.equal(verMatch[1], '0.6.0', 'gui/plugin.toml bumped to 0.6.0 for batched v0.6.0 Desktop minor');
+  assert.equal(pkg.version, '0.6.0');
 
   const tuiCode = fs.readFileSync(path.join(ROOT, 'dist', 'tui.js'), 'utf8');
   assert.ok(Buffer.byteLength(tuiCode, 'utf8') <= 12_288);

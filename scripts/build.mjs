@@ -12,10 +12,10 @@ const DIST_DIR = path.join(ROOT, "dist")
 const OUT_INDEX = path.join(DIST_DIR, "index.js")
 const OUT_TUI = path.join(DIST_DIR, "tui.js")
 
-const MAX_INDEX_BYTES = 196_608
+const MAX_INDEX_BYTES = 262_144
 const TARGET_V050_INDEX_BYTES = 180_000
 const MAX_TUI_BYTES = 12_288
-const MAX_SRC_NON_WS_BYTES = 262_144
+const MAX_SRC_NON_WS_BYTES = 393_216
 
 const BUN_BIN = process.platform === "win32" ? "bun.exe" : "bun"
 const TSC_BIN = process.platform === "win32" ? "tsc.cmd" : "tsc"
@@ -35,13 +35,14 @@ function assertLfOnly(buf, label) {
   }
 }
 
-function listTsFiles(dir) {
-  if (!fs.existsSync(dir)) return []
-  return fs
-    .readdirSync(dir, { withFileTypes: true })
-    .filter((e) => e.isFile() && e.name.endsWith(".ts"))
-    .map((e) => path.join(dir, e.name))
-    .sort()
+function walkTsFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) return out
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, e.name)
+    if (e.isDirectory()) walkTsFiles(full, out)
+    else if (e.isFile() && e.name.endsWith(".ts")) out.push(full)
+  }
+  return out.sort()
 }
 
 function runBun(args, label) {
@@ -95,7 +96,7 @@ function checkSrcHygiene(files) {
     coreNonWs += Buffer.byteLength(raw.toString("utf8").replace(/\s+/g, ""), "utf8")
   }
   if (coreNonWs > MAX_SRC_NON_WS_BYTES) {
-    throw new Error(`core src/*.ts non-ws ${coreNonWs}B exceeds ${MAX_SRC_NON_WS_BYTES}B budget`)
+    throw new Error(`core src/**/*.ts non-ws ${coreNonWs}B exceeds ${MAX_SRC_NON_WS_BYTES}B budget`)
   }
   return coreNonWs
 }
@@ -103,7 +104,7 @@ function checkSrcHygiene(files) {
 function runCheck() {
   checkGuiInit()
   checkPlaybook()
-  const files = listTsFiles(SRC_DIR)
+  const files = walkTsFiles(SRC_DIR)
   const coreNonWs = checkSrcHygiene(files)
   const tsc = spawnSync(TSC_BIN, ["--noEmit", "-p", path.join(ROOT, "tsconfig.json")], {
     cwd: ROOT,
@@ -182,7 +183,7 @@ function buildIndex() {
   if (txt.includes("node:http")) throw new Error("dist/index.js must not import or reference node:http")
   if (txt.includes("./ui.js")) throw new Error("dist/index.js must not reference ./ui.js")
   if (txt.includes("__USW_VER__")) throw new Error("dist/index.js must not contain unresolved __USW_VER__")
-  const note = `v0.5.2 cap 192 KB; ref target <= 180,000 B${buf.length > TARGET_V050_INDEX_BYTES ? " (over ref)" : ""}`
+  const note = `v0.6.0 cap 256 KB; ref target <= 180,000 B${buf.length > TARGET_V050_INDEX_BYTES ? " (over ref)" : ""}`
   console.log(`build: dist/index.js (${buf.length} bytes / ${MAX_INDEX_BYTES} hard cap; ${note}; 0 node:http, 0 ./ui.js) OK`)
 }
 

@@ -1,6 +1,6 @@
 # opencode-ultraswarm Coordination Playbook
 
-Operational reference for `opencode-ultraswarm` `v0.5.0` (`SCHEMA_VERSION = 5`). Packed in the npm tarball for lazy `swarm({ action: "guide", topic? })` slicing while adding `0 B` to `dist/index.js` and `0` tokens to solo sessions.
+Operational reference for `opencode-ultraswarm` `v0.6.0` (`SCHEMA_VERSION = 6`). Packed in the npm tarball for lazy `swarm({ action: "guide", topic? })` slicing while adding `0 B` to `dist/index.js` and `0` tokens to solo sessions.
 
 ## overview
 
@@ -65,7 +65,7 @@ Operational reference for `opencode-ultraswarm` `v0.5.0` (`SCHEMA_VERSION = 5`).
   - Before dirty `kill --force`, `session.deleted`, stall pause, or orphan sweep, `salvageWorktree` copies the worktree index to a temp `GIT_INDEX_FILE` and commits `refs/ultraswarm/ckpt/<swarmId>/wip-<name>-salvage` (`0` mutation or `index.lock` on the worker tree).
   - Adopt a dead worker's branch, commits, and salvaged WIP via `base_ref: "<dead-name>"` (or `/swarm respawn <dead-name>` / `adoptFrom`). Killed names cannot be reused; spawn `<name>-2` and inspect `git log -n 2 --stat`.
 - **Quota, rate-limit, and model hopping:**
-  - `onRetry` intercepts `429`, `502/503/504`, and `Retry-After > 15s` loops, hopping across `fallback_models` and syncing model switches with companion plugins.
+  - `onRetry` intercepts `429`, `502/503/504`, and `Retry-After > 15s` loops, hopping across `fallback_models` and syncing switches with companion plugins; co-resident `onRetry` honors deny-wins on `network_offline`/`transient_rate_limit` (while `hard_billing` still hops when OpenCode defaults `retry: false`), shares the attempt budget (`RETRY_CONFLICT` on `delay > 5s`), and isolates HTTP `200` `ECONNRESET` drops.
   - If all fallbacks exhaust, the worker pauses (`billing_exhausted` or `rate_limited`) keeping worktree and leases intact. Run `/swarm models` to check breakers, then `/swarm model <name|all|@prefix> <provider/model> [--force]` (switches idle/queued/paused immediately, defers live `working` workers to turn end unless `--force`, and auto-revives quota-paused workers) or `/swarm resume [name] [--extend]`.
 - **Offline drops, interrupts, and restarts:**
   - SSE-EOF and transport/DNS drops pause workers as `paused:network_offline` (`<= 1.5s`, `0` breaker poison) and arm a `$0` unref'd `HEAD` probe (`5s -> 15s -> 30s`) that shifts swarm clocks across downtime/hibernate and auto-resumes when online.
@@ -92,7 +92,7 @@ Operational reference for `opencode-ultraswarm` `v0.5.0` (`SCHEMA_VERSION = 5`).
 
 ## scale
 
-- **`v0.5.0` scale ceilings (`SCHEMA_VERSION = 5`):**
+- **`v0.6.0` scale ceilings (`SCHEMA_VERSION = 6`):**
   - `max_concurrent`: default `8` (configurable `1..32` active `working` sessions).
   - `max_total`: default `64` (configurable `1..128` workers per swarm).
   - Shards, barriers, and leases: `tasks[]`, `n`, and `wait_for[]` up to `64`; `leases[]` up to `128`.
@@ -170,4 +170,4 @@ Wakeups deliver unread posts inline -- skip `board_read` unless `(+N more unread
 
 ## turn0
 
-**Turn-1 scoping:** Default to **2-3 specialists** with domain `roleLabel` titles and short slug `name`s (`1` `read_only` verifier per `2-4` builders, or `1` scout first if layout is unclear). Launch the `depends_on` DAG in one `swarm({ action: "add", workers })` call so stages queue cleanly. Include `Goal / Owns / Do-Not-Touch / Done+Verify / Peer Handoff`. Worktree writers must `git add` + `git commit` before `[done]` -- **never say "do not commit."** Call `swarm_wait({ wait_for: "all" })` (omit `since`); `parked: true` = `0` tools.
+Turn-1 scoping: Default to 2-3 specialists with domain roleLabel titles and short slug names (1 read_only verifier per 2-4 builders, or 1 scout first if layout is unclear). Launch the depends_on DAG in one swarm({ action: "add", workers }) call so stages queue cleanly. Include Goal / Owns / Do-Not-Touch / Done+Verify / Peer Handoff. Worktree writers must git add + git commit before [done] -- never say "do not commit." Call swarm_wait({ wait_for: "all" }) (omit since); parked: true = 0 tools.

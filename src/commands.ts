@@ -170,12 +170,15 @@ const fSS = (sn: StatusPayload, n0 = Date.now()): S => {
   const { swarm: s, workers: ws } = sn, m = MT.max(0, MT.round((n0 - s.createdAt) / 6e4)), st = (x: S, r?: S | null) => (x === "paused" && r ? `${x}:${r}` : x)
   const cu = s.costUsd.toFixed(3), c = s.maxCostUsd !== null ? ` cost=$${cu}/$${s.maxCostUsd}` : s.costUsd > 0 ? ` cost=$${cu}` : ""
   const bs = ln(sn.barriers) ? ` | Barriers (${ln(sn.barriers)}): ${sn.barriers!.map((b) => `${b.waiter}->[${b.waitFor}]`).join(", ")}` : ""
+  const pB = sn.permCount ? ` | Needs approval (${sn.permCount}): ${(sn.blockedOn ?? []).join(", ")}` : ""
   const wR = (w: StatusPayload["workers"][N]) => {
     const rL = w.roleLabel ? ` (${w.roleLabel})` : "", ws = w.workspace === "worktree" ? `worktree:${w.mergedAt ? "merged" : "unmerged"}` : w.workspace
-    return `  - ${w.name}${rL} [${st(w.state, w.pauseReason)}] ws=${ws} model=${w.model ?? "default"} turns=${w.turnsUsed} read=#${w.lastReadSeq}`
+    const pp = w.pendingPrompt, pT = pp ? ` ${pp.kind}=${pp.action}:${pp.summary} (${MT.max(0, MT.round((n0 - pp.since) / 1e3))}s)` : ""
+    const stS = pp ? `${w.state}:${pp.kind}` : st(w.state, w.pauseReason) + (w.state === "queued" && w.queuedReason ? `(${w.queuedReason})` : "")
+    return `  - ${w.name}${rL} [${stS}] ws=${ws} model=${w.model ?? "default"} turns=${w.turnsUsed} read=#${w.lastReadSeq}${pT}`
   }
   return jn([
-    `Swarm ${s.id} [${st(s.status, s.pauseReason)}]${qt(s.title)} | head=#${sn.head}`,
+    `Swarm ${s.id} [${st(s.status, s.pauseReason)}]${qt(s.title)} | head=#${sn.head}${pB}`,
     `Budget: ${m}/${s.maxMinutes}m | tokens=${s.tokensUsed}/${s.maxTokens} | turns=${s.turnsUsed}${c}`,
     `Workers (${ln(ws)}) | Leases (${ln(sn.leases)})${bs}:`,
     ...ws.map(wR), ln(sn.unmerged) && `Unmerged: ${sn.unmerged!.map((u) => u.name).join(", ")}`,

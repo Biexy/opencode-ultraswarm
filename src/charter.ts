@@ -39,9 +39,10 @@ const gPb = (): Map<S, S> => {
     for (const p of fs.readFileSync(fileURLToPath(new URL("../docs/PLAYBOOK.md", import.meta.url)), "utf8").split(/^## /m).slice(1)) {
       const i = p.indexOf("\n"), k = (i < 0 ? p : p.slice(0, i)).trim().toLowerCase(); if (k) m.set(k, `## ${p.trim()}`)
     }
-  } catch { return m }
+  } catch { return (pb = m) }
   return (pb = m)
 }
+const resetPb = () => { pb = null; gCc = gWc = undefined }
 const rPb = (tp?: S): S => {
   const k = (tp ?? "").trim().toLowerCase(); if (!k) return ""
   const m = gPb(), ts = [...m.keys()], ms = ts.filter((t) => t.startsWith(k)), h = m.get(k) ?? (ms.length === 1 ? m.get(ms[0]) : undefined)
@@ -103,7 +104,7 @@ const fWD = ({ headSeq: h, state: st, budgetPct: bp, posts: ps, note: nt, maxCha
 }
 export {
   CAH as COORDINATOR_ACTIVATION_HINT, WC as WORKER_CHARTER, CC as COORDINATOR_CHARTER, stL as stripToolLoopGuard,
-  gPb as getPlaybookMap, rPb as readPlaybookSection, getCC as getCoordinatorCharter, getWC as getWorkerCharter, sU8 as sliceUtf8,
+  gPb as getPlaybookMap, rPb as readPlaybookSection, resetPb as resetPlaybookCache, getCC as getCoordinatorCharter, getWC as getWorkerCharter, sU8 as sliceUtf8,
   eS as ensureSystemBlock, rS as removeSystemBlock, eC as ensureCoordinatorCharter, eW as ensureWorkerCharter,
   isT as isSwarmTaggedPart, mkD as makeSwarmDeltaPart, sT as stripSwarmTaggedParts, cID as canInjectDelta, uD as upsertEphemeralDelta,
   fB as formatBoardFrame, fWI as formatWorkerInitPrompt, fWD as formatWakeupDelta,

@@ -154,18 +154,20 @@ const lR = (r: S, rr: S): RecipeSpec => {
 const mR = (sw: SwarmRecord, ws: readonly WorkerRecord[], head: N, budgetPct: N, barriers: N, barrierTargets: S[], unmerged: N, ex: any = {}): RpcSnapshot => {
   const s = sl0(ws), qn = ex.queuedCount ?? ws.filter((w) => w.state === "queued").length, pv = ex.planView, aP = iA(pv)
   const pT = ex.planTotal ?? (aP ? pv.length : 0), pD = ex.planDone ?? (aP ? pv.filter((t: any) => t.status === "done").length : 0)
+  const bOn = iA(ex.blockedOn) ? ex.blockedOn : ws.filter((w) => !!w.pendingPrompt).map((w) => w.name)
+  const pC = ex.permCount ?? bOn.length
   const eM = op0({ endedAt: ex.endedAt ?? sw.endedAt, endedReason: ex.endedReason ?? sw.endedReason })
   const { id, title = "", status, coordinatorSessionId, createdAt, maxMinutes, tokensUsed, maxTokens, turnsUsed, pauseReason, pausedAt } = sw
   return {
     swarm: { id, title, status, coordinatorSessionId, createdAt, maxMinutes, tokensUsed, maxTokens, turnsUsed, ...op0({ pauseReason, pausedAt }), ...eM },
     head, budgetPct, barriers, barrierTargets, unmerged,
-    workers: ws.map(({ name, sessionId = "", state, model = null, turnsUsed: t, workspace: w, mergedAt = null, pauseReason: p = null, readOnly, roleLabel, salvageRef, baseRef, deps }): RpcWorker => ({
+    workers: ws.map(({ name, sessionId = "", state, model = null, turnsUsed: t, workspace: w, mergedAt = null, pauseReason: p = null, readOnly, roleLabel, salvageRef, baseRef, deps, pendingPrompt, queuedReason, retryInfo }): RpcWorker => ({
       name, sessionId: !sessionId || sessionId.startsWith("queued:") ? "" : sessionId, state, model, turnsUsed: t, turns: t,
-      workspace: w, ws: w, mergedAt, pauseReason: p, ...op0({ readOnly, roleLabel, salvageRef, baseRef, deps: deps?.length && deps }),
+      workspace: w, ws: w, mergedAt, pauseReason: p, ...op0({ readOnly, roleLabel, salvageRef, baseRef, deps: deps?.length && deps, pendingPrompt, queuedReason, retryInfo }),
     })),
     clockPaused: !!(ex.clockPaused ?? sw.clockPaused ?? status !== "active"), settled: s, settledCount: s,
     ...(pT > 0 && { planDone: pD, planTotal: pT, ...op0({ planView: aP && pv }) }),
-    ...op0({ queuedCount: qn, postStop: !!(ex.postStop || sw.postStop) }), ...eM,
+    ...op0({ queuedCount: qn, permCount: pC, blockedOn: bOn.length && bOn, postStop: !!(ex.postStop || sw.postStop) }), ...eM,
   }
 }
 
@@ -244,6 +246,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
       onSwarmStopped: (c0, r) => { r !== "coordinator_deleted" && capSet(sc, c0, 128) },
       emitUi: (ev, d) => {
         const jo = oJ(d)
+        if (ev === "toast" && hR() && jo) return void g.emitRpc("toast", d)
         ev === "checkpoint.updated" && bD(k, jo && iS(d.swarmId) ? d.swarmId : U0)
         if (ev === "swarm.updated" && jo && d.status === ST && iS(d.id)) {
           const i = d.id, sn: any = rt.getStatus(i)
@@ -327,7 +330,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   ;(ss.size > s0 || fr) && g.rpcReg && await g.emitRpc(CH, { sessionID: "*", snapshot: null })
   const oE = async (tp: S, d: R) => {
     if (tp === "global.disposed") return g.dropClient()
-    const i = `${d.sessionID ?? (d.info as any)?.id ?? ""}`, e = tp.startsWith("session.") ? tp.slice(8) : ""
+    const i = `${d.sessionID ?? (d.form as any)?.sessionID ?? (d.info as any)?.id ?? ""}`, e = tp.startsWith("session.") ? tp.slice(8) : ""
     i && (e === "deleted" ? (sc.delete(i), cs.delete(i)) : e === "agent.selected" && ts(d.agent) && sC(i, { agent: ts(d.agent) }))
     const k = i ? so.get(i) : "", s = k ? iD(k) : U0; if (!s) return
     if (e === "moved" && iS(d.directory)) { const b = G(i); if (b?.role === W && b.worktreePath) { if (!iw(P(s), d.directory)) return; b.worktreePath = d.directory } }
@@ -339,6 +342,7 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
   await T(ctx.tool, (d) => {
     for (const x of createSwarmTools({
       ...sh, config: cfg, resolveBinding: (i) => G(i) ?? null, getCurrentModel: (i) => cs.get(i)?.model ?? null,
+      isParkedTurn: (i) => !!gr(D(ow(i)))?.isParkedTurn?.(i),
       getBreakers: (i) => gr(D(ow(i)))?.getDiagSnapshot().breakers ?? [], setTitle: oF("setTitle"), setPlan: fn("setPlan"),
       stopSwarm: (i, f) => sS(i, f, true), postMessage: fn("post"), wait: fn("wait"),
       addWorker: async (i, a: any, ca) => {
@@ -377,8 +381,14 @@ export async function setup(ctx?: V2Context): Promise<() => Promise<void>> {
         if (a.dryRun ?? a.dry_run) return { ok: true, dryRun: true, names: aS, count: aS.length }
         const cr: S[] = [], ow0: WorkerRecord[] = [], oQ: S[] = []
         const rb = async (err: S, fw: S, r?: any) => {
-          for (const n of [...cr].reverse()) await rt.killWorker(id, n, KL, true).catch(() => 0)
-          return { ...fE(err), ...op0({ hint: r?.hint, conflicts: r?.conflicts }), failedWorker: fw, rolledBack: cr }
+          const k = D(ow(i)), rbF: S[] = []
+          for (const n of [...cr].reverse()) {
+            const rr0 = await rt.rollbackWorker(id, n).catch((e: any) => ({ ok: false, error: e?.message ?? `${e}` }))
+            if (!rr0?.ok) rbF.push(n)
+          }
+          cr.length && (bD(k, id), qC(id, k, i))
+          const okRb = rbF.length ? cr.filter((n) => !rbF.includes(n)) : cr
+          return { ...fE(err), ...op0({ hint: r?.hint, conflicts: r?.conflicts, rollbackFailed: rbF.length && rbF }), failedWorker: fw, rolledBack: okRb }
         }
         for (const { __ls, ...sp } of ord) try {
           const r = await rt.addWorkers(i, sp, cal); if (!r?.ok) return await rb(r?.reason ?? r?.error ?? "wave spawn failed", sp.name, r)

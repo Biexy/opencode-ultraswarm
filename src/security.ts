@@ -9,7 +9,7 @@ export const MAX_POST_BYTES = 65536
 export const WORKER_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/
 
 const RW = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/, CT = /[\x00-\x1f]/, VB = /^\\\\\?\\[A-Za-z]:\\/, UN = /^(?:\\\\|\/\/)/
-const S83 = /(?:^|[\\/])[^\\/]{1,6}~\d+(?:\.[^\\/]{0,3})?(?:$|[\\/])/, SL = /^(?:true|false|null|undefined|none|\[redacted\])$/i
+const S83 = /(?:^|[\\/])[^\\/]{1,6}~\d+(?:\.[^\\/]{0,3})?(?:$|[\\/])/, SL = /^(?:true|false|null|undefined|none|\[REDACTED\])$/i
 const RH = /(?:key|tok|sec|pass|pwd|auth|bear|bas|cook|eyJ|gh[pousr]_|github_pat_|sk-|sk_|AKIA|ASIA|xox|AIza|glpat-|pypi-|hf_|npm_|rk_|sess|:\/\/|PRIVATE)/i
 const SF = /\[(\s*\/?\s*)SWARM(?=[\s:|#\]_]|-(?!DATA\b))/gi, R = "[REDACTED]", isS = (v: unknown): v is S => typeof v === "string"
 
@@ -92,6 +92,33 @@ const resolveSafePath = (c: S, r: S) => resC(c, r)?.rc ?? null, isInsideRealRoot
 const isDisallowedMergePath = (gp: S, m?: S) =>
   m === "120000" || m === "160000" || !gp || /(?:^|\/)\.git(?:modules)?(?:\/|$)/.test(String(gp).replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase())
 const checkPostSize = (t: S, maxBytes = 65536): PostSizeCheck => { const bytes = Buffer.byteLength(String(t ?? "")); return bytes <= maxBytes ? { ok: true, bytes } : { ok: false, bytes, maxBytes } }
+const TP = "(?:string|number|boolean|unknown|never|any|void|null|undefined|object|bigint|symbol|RegExp|Uint8Array|Buffer)(?:\\[\\])?"
+const TS_P = new RegExp(`^${TP}$`), TS_U = new RegExp(`^${TP}(?:\\s*\\|\\s*${TP})*[;,]?$`)
+const TS_W = /^(?:Record|Promise|Partial|Required|Readonly|Array|Map|Set|Pick|Omit)$/, TS_ID = /^[A-Z][A-Za-z0-9_]{0,31}(?:\[\])?$/
+const TS_SP = /(?:eyJ|gh[pousr]_|github_pat_|sk[-_]|AKIA|ASIA|xox[baprs]-|AIza|glpat-|pypi-|hf_|npm_|rk_|Bearer|Basic|-----BEGIN|:\/\/)/i
+const okTsG = (s: S, dp = 0): B => {
+  if (dp > 3 || s.length > 128) return false
+  const t = s.trim(); if (!t || TS_SP.test(t)) return false
+  if (TS_P.test(t) || TS_ID.test(t)) return true
+  const ps: S[] = []; let d = 0, st = 0
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i]
+    if (c === "<") d++
+    else if (c === ">") { if (--d < 0) return false }
+    else if (d === 0 && (c === "," || c === "|" || c === "&")) { ps.push(t.slice(st, i)); st = i + 1 }
+  }
+  if (d !== 0) return false
+  if (ps.length) { ps.push(t.slice(st)); return ps.every((p) => okTsG(p, dp + 1)) }
+  const lt = t.indexOf("<")
+  return lt > 0 && t.endsWith(">") && TS_W.test(t.slice(0, lt)) && okTsG(t.slice(lt + 1, -1), dp + 1)
+}
+const isTsType = (a: S, b: S, off: N, src: S) => {
+  if (!a.trimEnd().endsWith(":") || /['"]/.test(a)) return false
+  if (b.includes("<")) return okTsG(b)
+  const tail = src.slice(off + a.length, off + a.length + b.length + 2)
+  const ext = b.endsWith("[") && tail.startsWith(`${b}]`) && (tail.length === b.length + 1 || /[\s;,)}|&]/.test(tail[b.length + 1]))
+  return TS_U.test(ext ? `${b}]` : b)
+}
 let sr: [RegExp, any][] | undefined
 const redactSecrets = (t: S, o?: RedactOptions): S => {
   let out = String(t ?? ""); if (!out) return out
@@ -106,7 +133,14 @@ const redactSecrets = (t: S, o?: RedactOptions): S => {
       [/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-(?:ant-|proj-)?[\w-]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g, R],
       [/\b(?:AIza[\w-]{30,}|[sr]k_(?:live|test)_[0-9A-Za-z]{16,}|(?:sk|npm|hf)_[A-Za-z0-9]{20,}|(?:glpat|pypi)-[\w-]{20,})\b/g, R],
       [/([a-z][a-z0-9+.-]{1,12}:\/\/[^/\s:@'"]+:)(?!\[REDACTED\])([^/\s@'"]+)@/gi, `$1${R}@`],
-      [/\b([\w-]{0,24}(?:token|secret|pass(?:word|wd)|pwd|(?:api|access|private)[-_]?key|session[-_]?id)['"]?\s*[:=]\s*['"]?)([^\s'",;}{)\]]{6,})/gi, (m: S, a: S, b: S) => (SL.test(b) ? m : `${a}${R}`)],
+      [
+        new RegExp(
+          "\\b([\\w-]{0,24}(?:token|secret|pass(?:word|wd)|pwd|(?:api|access|private)[-_]?key|session[-_]?id)['\"]?\\s*[:=]\\s*['\"]?)" +
+          "((?:\\[REDACTED\\](?=[\\s'\",;}{)]|\\]+(?=[\\s'\",;}{)]|$)|$)|\\[REDACTED[^\\s'\",;}{)]*|[A-Za-z_]\\w*<[^>\\r\\n]{1,128}>+[^\\s'\",;}{)\\]]*|[^\\s'\",;}{)\\]]{6,}))",
+          "gi",
+        ),
+        (m: S, a: S, b: S, off: N, src: S) => (SL.test(b) || isTsType(a, b, off, src) ? m : `${a}${R}`),
+      ],
     ]
     for (const [re, rp] of sr) out = out.replace(re, rp)
   }

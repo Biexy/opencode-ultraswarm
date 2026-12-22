@@ -5,6 +5,7 @@ export const V2_EVENT_TYPES = [
   "session.created", "session.deleted", "session.moved", "session.agent.selected",
   "session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted",
   "session.step.ended",
+  "permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled",
 ] as const
 
 export type SwarmStatus = "active" | "paused" | "stopped"
@@ -27,7 +28,7 @@ export type DiagCode =
   | "SEND_ERR" | "PRUNE_ERR" | "PUMP_ERR" | "CKPT_ERR" | "SALVAGE_OK" | "SALVAGE_FAIL"
   | "SSE_BP_DROP" | "GIT_ERR" | "SPOOL_CORRUPT"
   | "WATCHDOG_ERR" | "ORPHAN_WT_DIRTY" | "POLICY_DENY" | "POLICY_HALT"
-  | "BUSY_EXPIRED" | "CLOCK_SHIFT" | "STALL_DETECTED"
+  | "BUSY_EXPIRED" | "CLOCK_SHIFT" | "STALL_DETECTED" | "QUEUE_SPEC_CORRUPT" | "INTERRUPT_TIMEOUT" | "RETRY_CONFLICT"
 
 export interface ModelRef { providerID: string; id: string; variant?: string }
 export interface CallerContext { agent?: string; model?: string; variant?: string }
@@ -84,14 +85,17 @@ export interface SwarmRecord {
   maxMinutes: number; maxTokens: number; maxCostUsd: number | null; tokensUsed: number; turnsUsed: number; costUsd: number; budgetWarned: boolean; spawnsThisTurn: number; coordReadSeq?: number
   pauseReason?: PauseReasonValue | null; pausedAt?: number | null
   budgetPct?: number; clockPaused?: boolean; postStop?: boolean; endedAt?: number | null; endedReason?: string | null; settledCount?: number; baseRef?: string | null
-  plan?: SwarmPlan | null
+  plan?: SwarmPlan | null; postCompact?: boolean
 }
+export interface PendingPrompt { id?: string; kind: "perm" | "ask"; action: string; summary: string; since: number }
+export interface RetryInfo { attempt: number; delayMs: number; reason: string; at: number }
 export interface WorkerRecord {
   swarmId: string; name: string; sessionId: string; agent: string; model: string | null; variant: string | null; workspace: WorkspaceMode
   worktreePath: string | null; branch: string | null; baseRef: string | null; state: WorkerState; readOnly?: boolean; waitSince: number; mentionsOnly: boolean
   dirty: boolean; lastReadSeq: number; lastActivityAt: number; nudgeCount: number; turnsUsed: number; fallbackIndex: number; createdAt: number; updatedAt: number
   mergedAt?: number | null; mergedCommit?: string | null; mergedBranchSha?: string | null; pauseReason?: PauseReasonValue | null
   salvageRef?: string | null; salvage?: SalvageInfo | null; deps?: string[]; adoptFrom?: string | null; roleLabel?: string | null
+  pendingPrompt?: PendingPrompt; queuedReason?: string; retryInfo?: RetryInfo
 }
 export interface MessageRecord { swarmId: string; seq: number; ts: number; sender: string; kind: MessageKind; mentions: string[]; replyTo: number | null; body: string; spoolPath: string | null; sha256: string | null }
 export interface LeaseRecord { swarmId: string; path: string; worker: string; mode: LeaseMode; workspace: WorkspaceMode; grantedAt: number; expiresAt: number }
@@ -129,6 +133,17 @@ export interface UiSnapshotInput {
   barriers?: readonly UiBarrier[]; unmerged?: number; diffStats?: Readonly<Record<string, WorkerDiffStat>>
   clockPaused?: boolean; postStop?: boolean; endedAt?: number | null; endedReason?: string | null; settledCount?: number; salvageRef?: string | null; baseRef?: string | null
   planView?: DerivedThreadView[]; queuedCount?: number
+}
+export interface QueuedSpec {
+  brief: string; slice?: string; agent: string; model: ModelRef | null; fallbackIndex: number; variant?: string
+  workspace: WorkspaceMode; baseRef?: string; leases?: string[]; readLeases?: string[]; leaseMode: LeaseMode
+  readOnly?: boolean; dependsOn: string[]; callerSessionId: string; permissions?: unknown; adoptName?: string; roleLabel?: string
+}
+export interface UnmergedWorktree { name: string; branch: string | null; worktreePath: string | null }
+export interface StatusPayload {
+  ok?: boolean; swarm: SwarmRecord; head: number; workers: WorkerRecord[]; leases: LeaseRecord[]
+  budgetPct?: number; barriers?: BarrierRecord[]; unmerged?: UnmergedWorktree[]; parked?: boolean; hint?: string
+  permCount?: number; blockedOn?: string[]
 }
 export interface UiSnapshot extends Omit<UiSnapshotInput, "now" | "headSeq"> { stats: UiStats }
 export interface V2Registration { dispose(): Promise<void> | void }

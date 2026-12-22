@@ -262,7 +262,7 @@ test('v0.4.1 Linked-Siblings, barriers(parked), 3-strike spin breaker, S2a/S2b c
   try {
     dispose = await setup(host.makeContext({ directory: repoDir, options: { data_dir: dataDir, max_concurrent: 4 } }));
     const parentInfo = host.seedSession({ id: 'c-sib', directory: repoDir });
-    parentInfo.permissions = [{ permission: 'read', action: 'allow' }];
+    parentInfo.permissions = [{ action: 'read', resource: '*', effect: 'allow' }];
     await host.invokeCommand('swarm', 'sibling & cursor hardening', { sessionID: 'c-sib' });
 
     // Linked-Sibling: 0 parentID, parent permissions copied, metadata.ultraswarm stamped
@@ -273,7 +273,7 @@ test('v0.4.1 Linked-Siblings, barriers(parked), 3-strike spin breaker, S2a/S2b c
       action: 'add', name: 'w2', brief: 'Linked sibling worker two with detailed verification criteria.',
     }, { sessionID: 'c-sib' })).workers[0];
     assert.equal('parentID' in host.calls.create[0], false, 'Linked-Sibling must omit parentID');
-    assert.deepEqual(host.calls.create[0].permissions, [{ permission: 'read', action: 'allow' }]);
+    assert.deepEqual(host.calls.create[0].permissions, [{ action: 'read', resource: '*', effect: 'allow' }]);
     assert.deepEqual(host.calls.create[0].metadata?.ultraswarm, {
       swarmId: w1.swarmId, coordinatorSessionId: 'c-sib', worker: 'w1', role: 'worker',
     });
@@ -841,7 +841,7 @@ test('v0.4.1 CLIENT_TTL_MS multi-window clientId, native board RPC, /swarm merge
     const diagReport = await reg.diagnose(slot);
     await host.invokeCommand('swarm', 'doctor', { sessionID: 'c-sw1' });
     const docTxt = host.calls.synthetic[host.calls.synthetic.length - 1].text;
-    assert.match(docTxt, /Swarm doctor v0\.5\.3/);
+    assert.match(docTxt, /Swarm doctor v0\.6\.0/);
     const auditBlob = `${JSON.stringify(diagReport)}\n${docTxt}`;
     for (const c of canaries) {
       assert.equal(auditBlob.includes(c), false, `doctor/diagnose leaked canary: ${c}`);

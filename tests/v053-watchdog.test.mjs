@@ -133,10 +133,10 @@ test('v0.5.3 watchdog: Stage 1 resume:false steer, Stage 2 silent socket reset, 
     assert.ok(st.all("SELECT body FROM messages WHERE body LIKE '%stalled%'").length > 0);
     assert.ok(st.all("SELECT body FROM messages WHERE body LIKE '%barrier_broken%'").length > 0);
 
-    // 5s zombie guard: delayed execution.started at +136ms after stalled re-interrupts & stays paused:stalled
+    // 5s zombie guard (v0.6.0 scoped to internal drains): delayed internal execution.started at +136ms after stalled re-interrupts & stays paused:stalled
     ints.length = 0;
     clock += 136;
-    await rt.onEvent('session.execution.started', { sessionID: w1.sessionId });
+    await rt.onEvent('session.execution.started', { sessionID: w1.sessionId, metadata: { ultraswarmInternal: true } });
     assert.equal(ints.length, 1, 'delayed execution.started within 5s of stalled must re-interrupt');
     assert.equal(rt.getWorker(sw.id, 'impl').state, 'paused');
     assert.equal(rt.getWorker(sw.id, 'impl').pauseReason, 'stalled');
@@ -145,13 +145,13 @@ test('v0.5.3 watchdog: Stage 1 resume:false steer, Stage 2 silent socket reset, 
     await rt.resume(sw.id, 'impl');
     assert.equal(rt.getWorker(sw.id, 'impl').nudgeCount, 0, 'resume/rv must reset nudge_count to 0');
 
-    // Also verify 5s zombie guard on paused:interrupted (+136ms blocked, +6000ms allowed)
+    // Also verify 5s zombie guard on paused:interrupted (internal drain +136ms blocked, +6000ms allowed)
     await rt.onEvent('session.execution.started', { sessionID: w1.sessionId });
     await rt.onEvent('session.execution.interrupted', { sessionID: w1.sessionId });
     assert.equal(rt.getWorker(sw.id, 'impl').pauseReason, 'interrupted');
     ints.length = 0;
     clock += 136;
-    await rt.onEvent('session.execution.started', { sessionID: w1.sessionId });
+    await rt.onEvent('session.execution.started', { sessionID: w1.sessionId, metadata: { ultraswarmInternal: true } });
     assert.equal(ints.length, 1, 'delayed execution.started within 5s of interrupted must re-interrupt');
     assert.equal(rt.getWorker(sw.id, 'impl').state, 'paused');
     assert.equal(rt.getWorker(sw.id, 'impl').pauseReason, 'interrupted');
@@ -317,17 +317,16 @@ test('v0.5.3 P2 hardening (#727) & packaging: exS 1..64 bounds, Object.hasOwn vI
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const distIdx = fs.readFileSync(path.join(ROOT, 'dist', 'index.js'));
   const distTui = fs.readFileSync(path.join(ROOT, 'dist', 'tui.js'));
-  assert.equal(pkg.version, '0.5.3');
-  assert.equal(PLUGIN_VERSION, '0.5.3');
-  assert.equal(SCHEMA_VERSION, 5);
+  assert.equal(pkg.version, '0.6.0');
+  assert.equal(PLUGIN_VERSION, '0.6.0');
+  assert.equal(SCHEMA_VERSION, 6);
   assert.equal(distIdx.toString('utf8').includes('__USW_VER__'), false);
   assert.equal(distIdx.toString('utf8').includes('node:http'), false);
   assert.equal(distIdx.toString('utf8').includes('./ui.js'), false);
-  assert.ok(distIdx.length <= 196_608, `dist/index.js ${distIdx.length} > 196608`);
-  assert.ok(distIdx.length <= 196_350, `expected #677 dedup headroom below 196350 B, got ${distIdx.length}`);
+  assert.ok(distIdx.length <= 262_144, `dist/index.js ${distIdx.length} > 262144`);
   assert.ok(distTui.length <= 12_288, `dist/tui.js ${distTui.length} > 12288`);
-  assert.equal(sha256File(path.join(ROOT, 'gui', 'init.js')), 'dd91a4c08cbbf61a59ed6b736579db12ba1487e398091339c2903c2c780ca8a5');
-  assert.equal(sha256File(path.join(ROOT, 'gui', 'plugin.toml')), '81ff2bf763d046f87ea6b63237201b951c30832a9c5f50c43a31f17f2a62ac5f');
+  assert.equal(sha256File(path.join(ROOT, 'gui', 'init.js')), 'd6b3830503ad40870720e73e37dacfeecd042e7e4198c91b060521fd5a5b518d');
+  assert.equal(sha256File(path.join(ROOT, 'gui', 'plugin.toml')), 'd5bc5dc55bca67f6a47df440214310d4529347837a9d0f86d95654ab1b947bde');
   assert.deepEqual(charterSliceUtf8('a\u00e9\u00e9b', 4, ''), { text: 'a\u00e9', truncated: true });
   assert.deepEqual(charterSliceUtf8('a\u00e9b', 10), { text: 'a\u00e9b', truncated: false });
 });

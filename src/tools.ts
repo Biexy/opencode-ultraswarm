@@ -2,12 +2,13 @@ import { getPlaybookMap as gPb, stripToolLoopGuard as stL } from "./charter.ts"
 import { fetchModelRows as fMR, parseModelSpec as pMS, type AddWorkersInput } from "./runtime.ts"
 import { MAX_POST_BYTES as MPB } from "./security.ts"
 import {
-  type BarrierRecord as Br, type LeaseRecord as Lr, type MergeMode as Mm, type MessageKind as Mk, type SessionBinding as Sb,
-  type SwarmConfig as Sc, type SwarmPlan as Sp, type SwarmRecord as Sw, type V2Context as V2, type V2ToolContext as Vc, type V2ToolDefinition as Vd,
-  type V2ToolResult as Vr, type WorkerRecord as Wk, TOOL_NAMES,
+  type MergeMode as Mm, type MessageKind as Mk, type SessionBinding as Sb, type StatusPayload,
+  type SwarmConfig as Sc, type SwarmPlan as Sp, type UnmergedWorktree, type V2Context as V2, type V2ToolContext as Vc, type V2ToolDefinition as Vd,
+  type V2ToolResult as Vr, TOOL_NAMES,
 } from "./types.ts"
 
 export { stL as stripToolLoopGuard }
+export type { StatusPayload, UnmergedWorktree }
 type S = string; type N = number; type B = boolean; type U = unknown; type R = Record<S, U>; type Ra = Record<S, any>
 type M<T = U> = T | Promise<T>; type Brk = { key: S; kind: S; ttl_s: N; code?: S }; type F<A = S, T = U> = (s: S, a: A) => M<T>
 export type ToolName = (typeof TOOL_NAMES)[number]; export type AddWorkerArgs = AddWorkersInput
@@ -15,12 +16,10 @@ export interface JsonSchema {
   type?: "object" | "string" | "number" | "integer" | "boolean" | "array"; description?: S; properties?: Record<S, JsonSchema>; required?: readonly S[]; additionalProperties?: B
   enum?: readonly (S | N | B)[]; items?: JsonSchema; anyOf?: readonly JsonSchema[]; minLength?: N; maxLength?: N; minimum?: N; maximum?: N; minItems?: N; maxItems?: N
 }
-export interface UnmergedWorktree { name: S; branch: S | null; worktreePath: S | null }
-export interface StatusPayload { ok?: B; swarm: Sw; head: N; workers: Wk[]; leases: Lr[]; budgetPct?: N; barriers?: Br[]; unmerged?: UnmergedWorktree[] }
 export interface ModelsProbeResult { ok: true; current: S | null; tiers: Record<S, S>; fallbacks: S[]; available_count: N | null; invalid?: S[]; breakers?: Brk[] }
 export interface SwarmToolDeps {
   config: Sc; ctx?: V2; resolveBinding: (s: S) => Sb | null | undefined; getCurrentModel?: (s: S) => S | null | undefined; setTitle: F; setPlan?: (s: S, p: Sp | null) => M
-  getStatus: (s: S) => M<StatusPayload | R | null>; getBreakers?: (s: S) => Brk[]; addWorker: (s: S, a: AddWorkerArgs, ca?: S) => M; killWorker: (s: S, n: S, f?: B) => M
+  getStatus: (s: S) => M<StatusPayload | R | null>; isParkedTurn?: (s: S) => B; getBreakers?: (s: S) => Brk[]; addWorker: (s: S, a: AddWorkerArgs, ca?: S) => M; killWorker: (s: S, n: S, f?: B) => M
   stopSwarm: (s: S, f?: B) => M; switchModel: (s: S, n: S | undefined, m: S, f?: B) => M; mergeWorker: (s: S, n: S, m: Mm, msg?: S) => M
   postMessage: F<{ text: S; kind?: Mk; replyTo?: N }>; readBoard: F<Ra>; wait: F<{ since?: N; mentionsOnly?: B; waitFor?: S[] }>
 }
@@ -139,7 +138,12 @@ const wr = (name: ToolName, d0: S, fn: (s: S, a: Ra, c: Vc) => Promise<Vr>): Vd 
   },
 })
 
-const cST = (d: SwarmToolDeps): Vd[] => [
+const cST = (d: SwarmToolDeps): Vd[] => {
+  const stV = async (s: S) => {
+    const r = await d.getStatus(s)
+    return stR(r != N0 && iO(r) && d.isParkedTurn?.(s) ? { ...r, parked: true, hint: "Parked; end turn (0 tools)." } : r)
+  }
+  return [
   wr("swarm", "Coord: add(workers[]|name+brief), merge/kill(name|all), status, stop.", async (s, a, c) => {
     const b = d.resolveBinding(s), k = String(a.action), nm = () => clN(rq(a, "name", 'Pass name:"<worker>" or all:true.'))
     const tg = () => {
@@ -150,7 +154,7 @@ const cST = (d: SwarmToolDeps): Vd[] => [
     if (k === "guide") return ok(rdG(tr(a.topic)))
     if (k === "models") return ok(await pM(d.ctx, d.config, d.getCurrentModel?.(s) ?? N0, 2_000, d.getBreakers?.(s)))
     if (!b) return er("no active swarm; start via /swarm <task>")
-    if (k === "status") return stR(await d.getStatus(s))
+    if (k === "status") return stV(s)
     if (k === "model") {
       const m = rq(a, "model", 'Pass model:"<provider/id>" (call swarm({action:"models"})).'), v = tr(a.variant), p = v && !m.includes(":") ? `${m}:${v}` : m
       if (!a.force) {
@@ -180,10 +184,10 @@ const cST = (d: SwarmToolDeps): Vd[] => [
     ))
   }),
   wr("board_post", "Post<=4KB; @name wakes; [done]/[blocker].", async (s, a) => ok(await d.postMessage(s, { text: stL(rq(a, "text")), kind: a.kind, replyTo: a.reply_to }))),
-  wr("board_read", "Read board (status=roster).", async (s, a) => (a.status ? stR(await d.getStatus(s)) : ok(await d.readBoard(s, a)))),
+  wr("board_read", "Read board (status=roster).", async (s, a) => (a.status ? stV(s) : ok(await d.readBoard(s, a)))),
   wr("swarm_wait", "Park; parked:true=end turn (0 tools).", async (s, a) => ok(await d.wait(s, {
     since: a.since, mentionsOnly: a.mentions_only,
     waitFor: a.wait_for === "all" ? ["all"] : iA(a.wait_for) ? a.wait_for.map(clN).filter(Boolean) : U0,
   }))),
-]
+] }
 export { vI as validateInput, SC as SWARM_SCHEMAS, pM as probeModels, rdG as readGuide, cST as createSwarmTools }
